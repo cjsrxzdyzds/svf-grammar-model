@@ -1,0 +1,5 @@
+name = "svf-cfl-grammar-model"
+defaultTargets = ["SvfCflGrammar"]
+
+[[lean_lib]]
+name = "SvfCflGrammar"

@@ -1,0 +1,10 @@
+chain1.ll      wpa -ander                               pass
+chain1.ll      cfl PAGGrammar.txt                       FAIL
+chain1.ll      cfl PAGGrammar.txt -pocr-alias           FAIL
+chain1.ll      cfl PAGGrammar.txt -pocr-hybrid          FAIL
+chain1.ll      cfl PEGGrammar.txt -peg-transfer         FAIL
+floor.m2r.ll   wpa -ander                               pass
+floor.m2r.ll   cfl PAGGrammar.txt                       FAIL
+floor.m2r.ll   cfl PAGGrammar.txt -pocr-alias           FAIL
+floor.m2r.ll   cfl PAGGrammar.txt -pocr-hybrid          FAIL
+floor.m2r.ll   cfl PEGGrammar.txt -peg-transfer         pass
