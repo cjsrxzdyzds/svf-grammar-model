@@ -39,7 +39,9 @@ V     -> ... | Ftbar Fo | Fobar Ft;
 ```
 
 Rooting the erased flow at objects bounds `Fo` by objects times pointers, the size of a
-field-insensitive points-to relation. These rules have not been measured in SVF yet.
+field-insensitive points-to relation. SVF's grammar reader accepts the rules as written: they can
+be added to `PAGGrammar.txt` without code changes, and SVF instantiates `gep_i` for every field
+index its graph builder registers.
 
 ## What the model does not cover
 
