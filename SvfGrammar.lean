@@ -53,7 +53,7 @@ through a variant GEP. Nor is cost: SVF's solvers would derive `Fo` for every ob
 not a variant GEP is reached from it.
 -/
 
-namespace SvfCflGrammar
+namespace SvfGrammar
 
 /-! ## The reference: field-sensitive inclusion-based points-to -/
 
@@ -482,4 +482,4 @@ theorem floor_fixed : D (Edge floorEx) true .V (.inl 1) (.inl 2) :=
     (.Fo_gep rfl (.Fo_addr rfl (.edge (.addr (p := 0) (o := ()) (by decide))))
       (.edge (.gep (q := 2) (p := 0) (k := 1) (by decide))))
 
-end SvfCflGrammar
+end SvfGrammar

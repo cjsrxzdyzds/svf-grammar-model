@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run SVF's Andersen and CFL analyses on the two examples of SvfCflGrammar.lean.
+# Run SVF's Andersen and CFL analyses on the two examples of SvfGrammar.lean.
 #   bash run.sh <SVF checkout built in build-gcc/> <LLVM 21.1.0 bin directory>
 # floor.c is compiled at -O0 without optnone and promoted with mem2reg; chain1.ll is hand-written,
 # because Clang 21 emits &g.in.b as nested constant GEPs, not as one GEP with three indices.

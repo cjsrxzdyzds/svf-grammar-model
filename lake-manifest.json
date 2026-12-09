@@ -1,6 +1,6 @@
 {"version": "1.2.0",
  "packagesDir": ".lake/packages",
  "packages": [],
- "name": "«svf-cfl-grammar-model»",
+ "name": "«svf-grammar-model»",
  "lakeDir": ".lake",
  "fixedToolchain": false}

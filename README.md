@@ -1,4 +1,4 @@
-# A Lean model of SVF's CFL alias grammar
+# SVF grammar model
 
 This repository holds a Lean 4 model of the grammar that SVF's CFL alias analysis solves
 (`svf/include/CFL/grammar/PAGGrammar.txt`, unchanged on SVF master `898fda36`). It states what
@@ -12,7 +12,7 @@ and proves them sound for programs without loads.
 
 ## Results
 
-All proofs are in [`SvfCflGrammar.lean`](SvfCflGrammar.lean). They use no `sorry`; `floor_sound`
+All proofs are in [`SvfGrammar.lean`](SvfGrammar.lean). They use no `sorry`; `floor_sound`
 and `D_mono` depend on no axioms, the others only on `propext`.
 
 | Theorem | Statement |
@@ -76,3 +76,7 @@ result on SVF master (`f9f032a4` and `898fda36` give the same ten results):
 - Andersen passes both.
 - CFL plain, POCR and hybrid fail both.
 - PEG fails `chain1.ll` and passes `floor.c`.
+
+## License
+
+Apache License 2.0; see [`LICENSE`](LICENSE).
