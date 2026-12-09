@@ -13,7 +13,9 @@ and proves them sound for programs without loads.
 ## Results
 
 All proofs are in [`SvfGrammar.lean`](SvfGrammar.lean). They use no `sorry`; `floor_sound`
-and `D_mono` depend on no axioms, the others only on `propext`.
+and `D_mono` depend on no axioms, the others only on `propext`. `D E .none` is the grammar as in
+SVF, `D E .rooted` adds the proposed rules below, and `D E .anchored` adds the same rules in
+their anchored form.
 
 | Theorem | Statement |
 |---|---|
@@ -23,6 +25,7 @@ and `D_mono` depend on no axioms, the others only on `propext`.
 | `D_mono` | The proposed rules below only add derivations. |
 | `floor_sound` | With the proposed rules, in a program without loads, every alias of the reference is derived, unless both pointers reach the same field without a variant GEP. That remaining case is the grammar's own, with the gap of `chain_gap`. |
 | `floor_fixed` | With the proposed rules, the example of `vgep_floor_unsound` is derived. |
+| `anchored_iff` | The anchored form of the rules (below) derives exactly the same `V` as the rules, on any graph whose edges carry terminal labels, loads and stores included. So `floor_sound_anchored` and `D_mono_anchored` hold as well. |
 
 ## The proposed rules
 
@@ -41,7 +44,20 @@ V     -> ... | Ftbar Fo | Fobar Ft;
 Rooting the erased flow at objects bounds `Fo` by objects times pointers, the size of a
 field-insensitive points-to relation. SVF's grammar reader accepts the rules as written: they can
 be added to `PAGGrammar.txt` without code changes, and SVF instantiates `gep_i` for every field
-index its graph builder registers.
+index its graph builder registers. Because SVF derives `Fo` from every object, whether or not a
+variant GEP is reached from it, the rules cost CFL time even where no variant GEP occurs.
+
+The anchored form writes the same two alias paths with nonterminals whose every derivation
+contains a variant GEP edge, so a bottom-up solver derives them only around variant GEPs. Its
+cost in SVF has not been measured.
+
+```
+Ab1 -> vgepbar | Ab1 Fbar | Ab1 gepbar_i;      Af1 -> vgep | F Af1 | gep_i Af1;
+Ab2 -> Ab1 addrbar;                            Af2 -> addr Af1;
+Ab3 -> Ab2 addr | Ab3 F | Ab3 gep_i;           Af3 -> addrbar Af2 | Fbar Af3 | gepbar_i Af3;
+Ab  -> Ab3 | Fbar Ab | gepbar_i Ab;            Af  -> Af3 | Af F | Af gep_i;
+V   -> ... | Ab | Af;
+```
 
 ## What the model does not cover
 
@@ -49,7 +65,7 @@ index its graph builder registers.
   (`F store V load`, `Memflow`) are not exercised.
 - The PEG grammar (`PEGGrammar.txt`) and its graph builder.
 - Whether the POCR solvers agree with the plain solver.
-- Precision and cost.
+- Precision and cost; the anchored form's cost in particular.
 - SVF's normalizer (`CFGNormalizer`). It is assumed to keep the grammar's language.
 - Attribute instantiation. An attributed production `X_i` is read here for every label, while
   SVF instantiates it only for the labels its graph builder registers. A non-derivation in the

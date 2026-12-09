@@ -34,14 +34,17 @@ Results:
   one (`gep_2`) do not alias, although they are the same flattened field. This is master's own
   input (no byte offset): the gap the chain sums proposed in #1978 narrow.
 
-With `floor = true`, `D` adds rules for the variant GEP (the floor rules): `Fo`, the flow from an
-object to a pointer with field labels erased; `Ft`, such a flow through a variant GEP; and
+The floor rules (`D E .rooted`) add rules for the variant GEP: `Fo`, the flow from an object to a
+pointer with field labels erased; `Ft`, such a flow through a variant GEP; and
 `V -> Ftbar Fo | Fobar Ft`.
 - `D_mono`: the rules only add derivations; nothing master's grammar derives is lost.
 - `floor_sound`: in a program without loads, every alias of the reference is derived by the
   extended grammar, or both pointers reach the same field without a variant GEP. The second case
   is master's own (matched labels, with `chain_gap`); the floor adds nothing to it.
 - `floor_fixed`: the extended grammar derives the alias `vgep_floor_unsound` shows missing.
+- `anchored_iff`: the same rules written with nonterminals anchored at the variant GEP edges
+  (`D E .anchored`, so that SVF need not derive `Fo` for every object) derive exactly the same
+  `V`; `floor_sound_anchored` and `D_mono_anchored` follow.
 
 What this is not: a soundness or completeness theorem for the grammar. Loads (and so the memory
 flows `F store V load` and `Memflow`, through which `Fo` also passes in SVF), the PEG grammar
@@ -49,8 +52,8 @@ flows `F store V load` and `Memflow`, through which `Fo` also passes in SVF), th
 the plain solver are not covered. Nor is precision: `Fo` erases labels and ignores object sizes,
 so the extended grammar may relate pointers the reference keeps apart; by construction, each use
 of the new `V` rules relates two pointers with erased flows from a common object, one of them
-through a variant GEP. Nor is cost: SVF's solvers would derive `Fo` for every object, whether or
-not a variant GEP is reached from it.
+through a variant GEP. Nor is cost: SVF's solvers would
+derive `Fo` for every object, whether or not a variant GEP is reached from it.
 -/
 
 namespace SvfGrammar
@@ -104,6 +107,9 @@ inductive Sym where
   /-- The floor rules: object-rooted flows with field labels erased (`Fo`), and those that
       pass a variant GEP (`Ft`), with their reverses. -/
   | Fo | Fobar | Ft | Ftbar
+  /-- The same rules anchored at the variant GEP edges (`Ext.anchored`): the flows of `Ftbar Fo`
+      (`Ab1` to `Ab`) and of `Fobar Ft` (`Af1` to `Af`), each derivation containing its vgep edge. -/
+  | Ab1 | Ab2 | Ab3 | Ab | Af1 | Af2 | Af3 | Af
   deriving DecidableEq
 
 /-- The edges `buildBigraph` adds: nodes are pointers (`.inl`) and objects (`.inr`). An address
@@ -123,100 +129,144 @@ inductive Edge {P O : Type} (g : Prog P O) : Sym → P ⊕ O → P ⊕ O → Pro
   | store {p q} : Stmt.store p q ∈ g.stmts → Edge g .store (.inl q) (.inl p)
   | storebar {p q} : Stmt.store p q ∈ g.stmts → Edge g .storebar (.inl p) (.inl q)
 
+/-- Which grammar: master's (`none`), master's with the floor rules rooted at objects
+    (`rooted`), or master's with the same rules anchored at the variant GEP edges (`anchored`). -/
+inductive Ext where
+  | none | rooted | anchored
+  deriving DecidableEq
+
 /-- The derivations of `PAGGrammar.txt` over a graph `E`, one constructor per alternative, in the
-    file's order. `_i` ranges over every label (see the header). With `floor = false` this is
-    master's grammar; `floor = true` adds the floor rules (the last constructors), which
-    take `hx : floor = true`. -/
-inductive D {N : Type} (E : Sym → N → N → Prop) (floor : Bool) : Sym → N → N → Prop where
-  | edge {X u v} : E X u v → D E floor X u v
+    file's order. `_i` ranges over every label (see the header). With `Ext.none` this is master's
+    grammar; the floor rules take `hx : ext = .rooted`, their anchored form `hx : ext = .anchored`
+    (the last constructors). -/
+inductive D {N : Type} (E : Sym → N → N → Prop) (ext : Ext) : Sym → N → N → Prop where
+  | edge {X u v} : E X u v → D E ext X u v
   -- F -> epsilon | F copy | addr Memflow | F store V load | store Memflow load | F F
-  | F_eps {u} : D E floor .F u u
-  | F_copy {u w v} : D E floor .F u w → D E floor .copy w v → D E floor .F u v
-  | F_addr {u w v} : D E floor .addr u w → D E floor .Memflow w v → D E floor .F u v
-  | F_store {u w₁ w₂ w₃ v} : D E floor .F u w₁ → D E floor .store w₁ w₂ → D E floor .V w₂ w₃ → D E floor .load w₃ v →
-      D E floor .F u v
-  | F_mem {u w₁ w₂ v} : D E floor .store u w₁ → D E floor .Memflow w₁ w₂ → D E floor .load w₂ v → D E floor .F u v
-  | F_FF {u w v} : D E floor .F u w → D E floor .F w v → D E floor .F u v
+  | F_eps {u} : D E ext .F u u
+  | F_copy {u w v} : D E ext .F u w → D E ext .copy w v → D E ext .F u v
+  | F_addr {u w v} : D E ext .addr u w → D E ext .Memflow w v → D E ext .F u v
+  | F_store {u w₁ w₂ w₃ v} : D E ext .F u w₁ → D E ext .store w₁ w₂ → D E ext .V w₂ w₃ → D E ext .load w₃ v →
+      D E ext .F u v
+  | F_mem {u w₁ w₂ v} : D E ext .store u w₁ → D E ext .Memflow w₁ w₂ → D E ext .load w₂ v → D E ext .F u v
+  | F_FF {u w v} : D E ext .F u w → D E ext .F w v → D E ext .F u v
   -- Fbar -> epsilon | copybar Fbar | Memflowbar addrbar | loadbar V storebar Fbar
   --       | loadbar Memflowbar storebar
-  | Fbar_eps {u} : D E floor .Fbar u u
-  | Fbar_copy {u w v} : D E floor .copybar u w → D E floor .Fbar w v → D E floor .Fbar u v
-  | Fbar_addr {u w v} : D E floor .Memflowbar u w → D E floor .addrbar w v → D E floor .Fbar u v
-  | Fbar_load {u w₁ w₂ w₃ v} : D E floor .loadbar u w₁ → D E floor .V w₁ w₂ → D E floor .storebar w₂ w₃ →
-      D E floor .Fbar w₃ v → D E floor .Fbar u v
-  | Fbar_mem {u w₁ w₂ v} : D E floor .loadbar u w₁ → D E floor .Memflowbar w₁ w₂ → D E floor .storebar w₂ v →
-      D E floor .Fbar u v
+  | Fbar_eps {u} : D E ext .Fbar u u
+  | Fbar_copy {u w v} : D E ext .copybar u w → D E ext .Fbar w v → D E ext .Fbar u v
+  | Fbar_addr {u w v} : D E ext .Memflowbar u w → D E ext .addrbar w v → D E ext .Fbar u v
+  | Fbar_load {u w₁ w₂ w₃ v} : D E ext .loadbar u w₁ → D E ext .V w₁ w₂ → D E ext .storebar w₂ w₃ →
+      D E ext .Fbar w₃ v → D E ext .Fbar u v
+  | Fbar_mem {u w₁ w₂ v} : D E ext .loadbar u w₁ → D E ext .Memflowbar w₁ w₂ → D E ext .storebar w₂ v →
+      D E ext .Fbar u v
   -- V -> Fbar V F | addrbar addr | gepbar_i V gep_i | gepbarpath V gep_0 | gepbar_i F gep_i
   --    | gepbar_i Fbar gep_i
-  | V_flow {u w₁ w₂ v} : D E floor .Fbar u w₁ → D E floor .V w₁ w₂ → D E floor .F w₂ v → D E floor .V u v
-  | V_addr {u w v} : D E floor .addrbar u w → D E floor .addr w v → D E floor .V u v
-  | V_gep {i u w₁ w₂ v} : D E floor (.gepbar i) u w₁ → D E floor .V w₁ w₂ → D E floor (.gep i) w₂ v → D E floor .V u v
-  | V_path {u w₁ w₂ v} : D E floor .gepbarpath u w₁ → D E floor .V w₁ w₂ → D E floor (.gep 0) w₂ v → D E floor .V u v
-  | V_gepF {i u w₁ w₂ v} : D E floor (.gepbar i) u w₁ → D E floor .F w₁ w₂ → D E floor (.gep i) w₂ v → D E floor .V u v
-  | V_gepFbar {i u w₁ w₂ v} : D E floor (.gepbar i) u w₁ → D E floor .Fbar w₁ w₂ → D E floor (.gep i) w₂ v →
-      D E floor .V u v
+  | V_flow {u w₁ w₂ v} : D E ext .Fbar u w₁ → D E ext .V w₁ w₂ → D E ext .F w₂ v → D E ext .V u v
+  | V_addr {u w v} : D E ext .addrbar u w → D E ext .addr w v → D E ext .V u v
+  | V_gep {i u w₁ w₂ v} : D E ext (.gepbar i) u w₁ → D E ext .V w₁ w₂ → D E ext (.gep i) w₂ v → D E ext .V u v
+  | V_path {u w₁ w₂ v} : D E ext .gepbarpath u w₁ → D E ext .V w₁ w₂ → D E ext (.gep 0) w₂ v → D E ext .V u v
+  | V_gepF {i u w₁ w₂ v} : D E ext (.gepbar i) u w₁ → D E ext .F w₁ w₂ → D E ext (.gep i) w₂ v → D E ext .V u v
+  | V_gepFbar {i u w₁ w₂ v} : D E ext (.gepbar i) u w₁ → D E ext .Fbar w₁ w₂ → D E ext (.gep i) w₂ v →
+      D E ext .V u v
   -- copy -> vgep; copybar -> vgepbar
-  | copy_vgep {u v} : D E floor .vgep u v → D E floor .copy u v
-  | copybar_vgep {u v} : D E floor .vgepbar u v → D E floor .copybar u v
+  | copy_vgep {u v} : D E ext .vgep u v → D E ext .copy u v
+  | copybar_vgep {u v} : D E ext .vgepbar u v → D E ext .copybar u v
   -- gep_1 -> gep_0 F vgep | gep_0 F gep_1
-  | gep1_vgep {u w₁ w₂ v} : D E floor (.gep 0) u w₁ → D E floor .F w₁ w₂ → D E floor .vgep w₂ v → D E floor (.gep 1) u v
-  | gep1_gep {u w₁ w₂ v} : D E floor (.gep 0) u w₁ → D E floor .F w₁ w₂ → D E floor (.gep 1) w₂ v →
-      D E floor (.gep 1) u v
+  | gep1_vgep {u w₁ w₂ v} : D E ext (.gep 0) u w₁ → D E ext .F w₁ w₂ → D E ext .vgep w₂ v → D E ext (.gep 1) u v
+  | gep1_gep {u w₁ w₂ v} : D E ext (.gep 0) u w₁ → D E ext .F w₁ w₂ → D E ext (.gep 1) w₂ v →
+      D E ext (.gep 1) u v
   -- gepbar_1 -> gepbar_1 Fbar gepbar_0 | vgepbar Fbar gepbar_0
-  | gepbar1_gep {u w₁ w₂ v} : D E floor (.gepbar 1) u w₁ → D E floor .Fbar w₁ w₂ → D E floor (.gepbar 0) w₂ v →
-      D E floor (.gepbar 1) u v
-  | gepbar1_vgep {u w₁ w₂ v} : D E floor .vgepbar u w₁ → D E floor .Fbar w₁ w₂ → D E floor (.gepbar 0) w₂ v →
-      D E floor (.gepbar 1) u v
+  | gepbar1_gep {u w₁ w₂ v} : D E ext (.gepbar 1) u w₁ → D E ext .Fbar w₁ w₂ → D E ext (.gepbar 0) w₂ v →
+      D E ext (.gepbar 1) u v
+  | gepbar1_vgep {u w₁ w₂ v} : D E ext .vgepbar u w₁ → D E ext .Fbar w₁ w₂ → D E ext (.gepbar 0) w₂ v →
+      D E ext (.gepbar 1) u v
   -- gepbarpath -> gepbar_0 gepbar_0 | gepbarpath gepbar_0
-  | path_two {u w v} : D E floor (.gepbar 0) u w → D E floor (.gepbar 0) w v → D E floor .gepbarpath u v
-  | path_more {u w v} : D E floor .gepbarpath u w → D E floor (.gepbar 0) w v → D E floor .gepbarpath u v
+  | path_two {u w v} : D E ext (.gepbar 0) u w → D E ext (.gepbar 0) w v → D E ext .gepbarpath u v
+  | path_more {u w v} : D E ext .gepbarpath u w → D E ext (.gepbar 0) w v → D E ext .gepbarpath u v
   -- Memflow -> load store | Fbar Memflow | F Memflow Fbar | gep_i Memflow gepbar_i
   --          | gepbar_i Memflow gep_i
-  | M_ls {u w v} : D E floor .load u w → D E floor .store w v → D E floor .Memflow u v
-  | M_Fbar {u w v} : D E floor .Fbar u w → D E floor .Memflow w v → D E floor .Memflow u v
-  | M_F {u w₁ w₂ v} : D E floor .F u w₁ → D E floor .Memflow w₁ w₂ → D E floor .Fbar w₂ v → D E floor .Memflow u v
-  | M_gep {i u w₁ w₂ v} : D E floor (.gep i) u w₁ → D E floor .Memflow w₁ w₂ → D E floor (.gepbar i) w₂ v →
-      D E floor .Memflow u v
-  | M_gepbar {i u w₁ w₂ v} : D E floor (.gepbar i) u w₁ → D E floor .Memflow w₁ w₂ → D E floor (.gep i) w₂ v →
-      D E floor .Memflow u v
+  | M_ls {u w v} : D E ext .load u w → D E ext .store w v → D E ext .Memflow u v
+  | M_Fbar {u w v} : D E ext .Fbar u w → D E ext .Memflow w v → D E ext .Memflow u v
+  | M_F {u w₁ w₂ v} : D E ext .F u w₁ → D E ext .Memflow w₁ w₂ → D E ext .Fbar w₂ v → D E ext .Memflow u v
+  | M_gep {i u w₁ w₂ v} : D E ext (.gep i) u w₁ → D E ext .Memflow w₁ w₂ → D E ext (.gepbar i) w₂ v →
+      D E ext .Memflow u v
+  | M_gepbar {i u w₁ w₂ v} : D E ext (.gepbar i) u w₁ → D E ext .Memflow w₁ w₂ → D E ext (.gep i) w₂ v →
+      D E ext .Memflow u v
   -- Memflowbar -> storebar loadbar | Memflowbar F | F Memflowbar Fbar
   --             | gep_i Memflowbar gepbar_i | gepbar_i Memflowbar gep_i
-  | Mb_sl {u w v} : D E floor .storebar u w → D E floor .loadbar w v → D E floor .Memflowbar u v
-  | Mb_F {u w v} : D E floor .Memflowbar u w → D E floor .F w v → D E floor .Memflowbar u v
-  | Mb_FF {u w₁ w₂ v} : D E floor .F u w₁ → D E floor .Memflowbar w₁ w₂ → D E floor .Fbar w₂ v →
-      D E floor .Memflowbar u v
-  | Mb_gep {i u w₁ w₂ v} : D E floor (.gep i) u w₁ → D E floor .Memflowbar w₁ w₂ → D E floor (.gepbar i) w₂ v →
-      D E floor .Memflowbar u v
-  | Mb_gepbar {i u w₁ w₂ v} : D E floor (.gepbar i) u w₁ → D E floor .Memflowbar w₁ w₂ →
-      D E floor (.gep i) w₂ v → D E floor .Memflowbar u v
+  | Mb_sl {u w v} : D E ext .storebar u w → D E ext .loadbar w v → D E ext .Memflowbar u v
+  | Mb_F {u w v} : D E ext .Memflowbar u w → D E ext .F w v → D E ext .Memflowbar u v
+  | Mb_FF {u w₁ w₂ v} : D E ext .F u w₁ → D E ext .Memflowbar w₁ w₂ → D E ext .Fbar w₂ v →
+      D E ext .Memflowbar u v
+  | Mb_gep {i u w₁ w₂ v} : D E ext (.gep i) u w₁ → D E ext .Memflowbar w₁ w₂ → D E ext (.gepbar i) w₂ v →
+      D E ext .Memflowbar u v
+  | Mb_gepbar {i u w₁ w₂ v} : D E ext (.gepbar i) u w₁ → D E ext .Memflowbar w₁ w₂ →
+      D E ext (.gep i) w₂ v → D E ext .Memflowbar u v
   -- The floor rules (not in master's grammar):
   -- Fo -> addr | Fo F | Fo gep_i;  Fobar -> addrbar | Fbar Fobar | gepbar_i Fobar
   -- Ft -> Fo vgep | Ft F | Ft gep_i;  Ftbar -> vgepbar Fobar | Fbar Ftbar | gepbar_i Ftbar
   -- V -> Ftbar Fo | Fobar Ft
-  | Fo_addr {u v} (hx : floor = true) : D E floor .addr u v → D E floor .Fo u v
-  | Fo_F {u w v} (hx : floor = true) : D E floor .Fo u w → D E floor .F w v → D E floor .Fo u v
-  | Fo_gep {i u w v} (hx : floor = true) : D E floor .Fo u w → D E floor (.gep i) w v →
-      D E floor .Fo u v
-  | Fobar_addr {u v} (hx : floor = true) : D E floor .addrbar u v → D E floor .Fobar u v
-  | Fobar_F {u w v} (hx : floor = true) : D E floor .Fbar u w → D E floor .Fobar w v →
-      D E floor .Fobar u v
-  | Fobar_gep {i u w v} (hx : floor = true) : D E floor (.gepbar i) u w → D E floor .Fobar w v →
-      D E floor .Fobar u v
-  | Ft_vgep {u w v} (hx : floor = true) : D E floor .Fo u w → D E floor .vgep w v →
-      D E floor .Ft u v
-  | Ft_F {u w v} (hx : floor = true) : D E floor .Ft u w → D E floor .F w v → D E floor .Ft u v
-  | Ft_gep {i u w v} (hx : floor = true) : D E floor .Ft u w → D E floor (.gep i) w v →
-      D E floor .Ft u v
-  | Ftbar_vgep {u w v} (hx : floor = true) : D E floor .vgepbar u w → D E floor .Fobar w v →
-      D E floor .Ftbar u v
-  | Ftbar_F {u w v} (hx : floor = true) : D E floor .Fbar u w → D E floor .Ftbar w v →
-      D E floor .Ftbar u v
-  | Ftbar_gep {i u w v} (hx : floor = true) : D E floor (.gepbar i) u w → D E floor .Ftbar w v →
-      D E floor .Ftbar u v
-  | V_Ft {u w v} (hx : floor = true) : D E floor .Ftbar u w → D E floor .Fo w v →
-      D E floor .V u v
-  | V_Fo {u w v} (hx : floor = true) : D E floor .Fobar u w → D E floor .Ft w v →
-      D E floor .V u v
+  | Fo_addr {u v} (hx : ext = .rooted) : D E ext .addr u v → D E ext .Fo u v
+  | Fo_F {u w v} (hx : ext = .rooted) : D E ext .Fo u w → D E ext .F w v → D E ext .Fo u v
+  | Fo_gep {i u w v} (hx : ext = .rooted) : D E ext .Fo u w → D E ext (.gep i) w v →
+      D E ext .Fo u v
+  | Fobar_addr {u v} (hx : ext = .rooted) : D E ext .addrbar u v → D E ext .Fobar u v
+  | Fobar_F {u w v} (hx : ext = .rooted) : D E ext .Fbar u w → D E ext .Fobar w v →
+      D E ext .Fobar u v
+  | Fobar_gep {i u w v} (hx : ext = .rooted) : D E ext (.gepbar i) u w → D E ext .Fobar w v →
+      D E ext .Fobar u v
+  | Ft_vgep {u w v} (hx : ext = .rooted) : D E ext .Fo u w → D E ext .vgep w v →
+      D E ext .Ft u v
+  | Ft_F {u w v} (hx : ext = .rooted) : D E ext .Ft u w → D E ext .F w v → D E ext .Ft u v
+  | Ft_gep {i u w v} (hx : ext = .rooted) : D E ext .Ft u w → D E ext (.gep i) w v →
+      D E ext .Ft u v
+  | Ftbar_vgep {u w v} (hx : ext = .rooted) : D E ext .vgepbar u w → D E ext .Fobar w v →
+      D E ext .Ftbar u v
+  | Ftbar_F {u w v} (hx : ext = .rooted) : D E ext .Fbar u w → D E ext .Ftbar w v →
+      D E ext .Ftbar u v
+  | Ftbar_gep {i u w v} (hx : ext = .rooted) : D E ext (.gepbar i) u w → D E ext .Ftbar w v →
+      D E ext .Ftbar u v
+  | V_Ft {u w v} (hx : ext = .rooted) : D E ext .Ftbar u w → D E ext .Fo w v →
+      D E ext .V u v
+  | V_Fo {u w v} (hx : ext = .rooted) : D E ext .Fobar u w → D E ext .Ft w v →
+      D E ext .V u v
+  -- The floor rules anchored at variant GEP edges (not in master's grammar):
+  -- Ab1 -> vgepbar | Ab1 Fbar | Ab1 gepbar_i;  Ab2 -> Ab1 addrbar
+  -- Ab3 -> Ab2 addr | Ab3 F | Ab3 gep_i;  Ab -> Ab3 | Fbar Ab | gepbar_i Ab
+  -- Af1 -> vgep | F Af1 | gep_i Af1;  Af2 -> addr Af1
+  -- Af3 -> addrbar Af2 | Fbar Af3 | gepbar_i Af3;  Af -> Af3 | Af F | Af gep_i
+  -- V -> Ab | Af
+  | Ab1_vgep {u v} (hx : ext = .anchored) : D E ext .vgepbar u v → D E ext .Ab1 u v
+  | Ab1_F {u w v} (hx : ext = .anchored) : D E ext .Ab1 u w → D E ext .Fbar w v → D E ext .Ab1 u v
+  | Ab1_gep {i u w v} (hx : ext = .anchored) : D E ext .Ab1 u w → D E ext (.gepbar i) w v →
+      D E ext .Ab1 u v
+  | Ab2_addr {u w v} (hx : ext = .anchored) : D E ext .Ab1 u w → D E ext .addrbar w v →
+      D E ext .Ab2 u v
+  | Ab3_addr {u w v} (hx : ext = .anchored) : D E ext .Ab2 u w → D E ext .addr w v →
+      D E ext .Ab3 u v
+  | Ab3_F {u w v} (hx : ext = .anchored) : D E ext .Ab3 u w → D E ext .F w v → D E ext .Ab3 u v
+  | Ab3_gep {i u w v} (hx : ext = .anchored) : D E ext .Ab3 u w → D E ext (.gep i) w v →
+      D E ext .Ab3 u v
+  | Ab_base {u v} (hx : ext = .anchored) : D E ext .Ab3 u v → D E ext .Ab u v
+  | Ab_F {u w v} (hx : ext = .anchored) : D E ext .Fbar u w → D E ext .Ab w v → D E ext .Ab u v
+  | Ab_gep {i u w v} (hx : ext = .anchored) : D E ext (.gepbar i) u w → D E ext .Ab w v →
+      D E ext .Ab u v
+  | Af1_vgep {u v} (hx : ext = .anchored) : D E ext .vgep u v → D E ext .Af1 u v
+  | Af1_F {u w v} (hx : ext = .anchored) : D E ext .F u w → D E ext .Af1 w v → D E ext .Af1 u v
+  | Af1_gep {i u w v} (hx : ext = .anchored) : D E ext (.gep i) u w → D E ext .Af1 w v →
+      D E ext .Af1 u v
+  | Af2_addr {u w v} (hx : ext = .anchored) : D E ext .addr u w → D E ext .Af1 w v →
+      D E ext .Af2 u v
+  | Af3_addr {u w v} (hx : ext = .anchored) : D E ext .addrbar u w → D E ext .Af2 w v →
+      D E ext .Af3 u v
+  | Af3_F {u w v} (hx : ext = .anchored) : D E ext .Fbar u w → D E ext .Af3 w v → D E ext .Af3 u v
+  | Af3_gep {i u w v} (hx : ext = .anchored) : D E ext (.gepbar i) u w → D E ext .Af3 w v →
+      D E ext .Af3 u v
+  | Af_base {u v} (hx : ext = .anchored) : D E ext .Af3 u v → D E ext .Af u v
+  | Af_F {u w v} (hx : ext = .anchored) : D E ext .Af u w → D E ext .F w v → D E ext .Af u v
+  | Af_gep {i u w v} (hx : ext = .anchored) : D E ext .Af u w → D E ext (.gep i) w v →
+      D E ext .Af u v
+  | V_Ab {u v} (hx : ext = .anchored) : D E ext .Ab u v → D E ext .V u v
+  | V_Af {u v} (hx : ext = .anchored) : D E ext .Af u v → D E ext .V u v
 
 /-! ## Field labels are matched, not added -/
 
@@ -227,6 +277,8 @@ def Resp {N : Type} (path : N → List Nat) : Sym → N → N → Prop
   | .store, _, _ | .storebar, _, _ | .load, _, _ | .loadbar, _, _ => False
   | .Memflow, _, _ | .Memflowbar, _, _ | .gepbarpath, _, _ => False
   | .Fo, _, _ | .Fobar, _, _ | .Ft, _, _ | .Ftbar, _, _ => False
+  | .Ab1, _, _ | .Ab2, _, _ | .Ab3, _, _ | .Ab, _, _ => False
+  | .Af1, _, _ | .Af2, _, _ | .Af3, _, _ | .Af, _, _ => False
   | .gep i, u, v => i ≠ 0 ∧ path v = path u ++ [i]
   | .gepbar i, u, v => i ≠ 0 ∧ path u = path v ++ [i]
   | .addr, u, v | .addrbar, u, v | .copy, u, v | .copybar, u, v => path u = path v
@@ -234,7 +286,7 @@ def Resp {N : Type} (path : N → List Nat) : Sym → N → N → Prop
 
 /-- **Every derivation keeps the field paths** when every edge does. -/
 theorem D_resp {N : Type} {E : Sym → N → N → Prop} (path : N → List Nat)
-    (hE : ∀ X u v, E X u v → Resp path X u v) {X : Sym} {u v : N} (h : D E false X u v) :
+    (hE : ∀ X u v, E X u v → Resp path X u v) {X : Sym} {u v : N} (h : D E .none X u v) :
     Resp path X u v := by
   induction h with
   | edge he => exact hE _ _ _ he
@@ -261,12 +313,16 @@ theorem D_resp {N : Type} {E : Sym → N → N → Prop} (path : N → List Nat)
   | Fo_addr hx | Fo_F hx | Fo_gep hx | Fobar_addr hx | Fobar_F hx | Fobar_gep hx | Ft_vgep hx
   | Ft_F hx | Ft_gep hx | Ftbar_vgep hx | Ftbar_F hx | Ftbar_gep hx | V_Ft hx | V_Fo hx =>
     cases hx
+  | Ab1_vgep hx | Ab1_F hx | Ab1_gep hx | Ab2_addr hx | Ab3_addr hx | Ab3_F hx | Ab3_gep hx
+  | Ab_base hx | Ab_F hx | Ab_gep hx | Af1_vgep hx | Af1_F hx | Af1_gep hx | Af2_addr hx
+  | Af3_addr hx | Af3_F hx | Af3_gep hx | Af_base hx | Af_F hx | Af_gep hx | V_Ab hx | V_Af hx =>
+    cases hx
 
 /-- **`V` relates only nodes with the same field path** in a graph without loads, stores and
     field-0 GEPs: `gepbar_i V gep_i` matches labels pair by pair, and no production adds two
     labels into one. -/
 theorem V_same_path {N : Type} {E : Sym → N → N → Prop} (path : N → List Nat)
-    (hE : ∀ X u v, E X u v → Resp path X u v) {u v : N} (h : D E false .V u v) :
+    (hE : ∀ X u v, E X u v → Resp path X u v) {u v : N} (h : D E .none .V u v) :
     path u = path v :=
   D_resp path hE h
 
@@ -313,7 +369,7 @@ def floorPath : Fin 3 ⊕ Unit → List Nat
     `q` and `r` both point to field 1 of `s`; the grammar reads the variant GEP as a copy
     (`copy -> vgep`), keeps `q` at field 0, and does not derive `V q r`. -/
 theorem vgep_floor_unsound :
-    MayAlias floorEx 1 2 ∧ ¬ D (Edge floorEx) false .V (.inl 1) (.inl 2) := by
+    MayAlias floorEx 1 2 ∧ ¬ D (Edge floorEx) .none .V (.inl 1) (.inl 2) := by
   have ha : Pts floorEx 0 ((), 0) := Pts.addr (p := 0) (o := ()) (by decide) (by decide)
   refine ⟨⟨((), 1), ?_, ?_⟩, ?_⟩
   · exact Pts.fi (q := 1) (p := 0) (o := ()) (f := 0) (f' := 1) (by decide) ha (by decide)
@@ -342,7 +398,7 @@ def chainPath : Fin 4 ⊕ Unit → List Nat
     both point to field 2 of `g`; the grammar matches `gepbar_1 gepbar_1` against `gep_2` label
     by label and does not derive `V r s`. -/
 theorem chain_gap :
-    MayAlias chainEx 2 3 ∧ ¬ D (Edge chainEx) false .V (.inl 2) (.inl 3) := by
+    MayAlias chainEx 2 3 ∧ ¬ D (Edge chainEx) .none .V (.inl 2) (.inl 3) := by
   have ha : Pts chainEx 0 ((), 0) := Pts.addr (p := 0) (o := ()) (by decide) (by decide)
   have hp : Pts chainEx 1 ((), 1) :=
     Pts.gep (q := 1) (p := 0) (k := 1) (o := ()) (f := 0) (by decide) ha (by decide)
@@ -363,8 +419,8 @@ for Andersen's analysis. -/
 
 /-- **The floor rules only add derivations**: every alias master's grammar derives, the extended
     grammar derives too. -/
-theorem D_mono {N : Type} {E : Sym → N → N → Prop} {X : Sym} {u v : N} (h : D E false X u v) :
-    D E true X u v := by
+theorem D_mono {N : Type} {E : Sym → N → N → Prop} {X : Sym} {u v : N} (h : D E .none X u v) :
+    D E .rooted X u v := by
   induction h with
   | edge he => exact .edge he
   | F_eps => exact .F_eps
@@ -405,6 +461,10 @@ theorem D_mono {N : Type} {E : Sym → N → N → Prop} {X : Sym} {u v : N} (h 
   | Fo_addr hx | Fo_F hx | Fo_gep hx | Fobar_addr hx | Fobar_F hx | Fobar_gep hx | Ft_vgep hx
   | Ft_F hx | Ft_gep hx | Ftbar_vgep hx | Ftbar_F hx | Ftbar_gep hx | V_Ft hx | V_Fo hx =>
     cases hx
+  | Ab1_vgep hx | Ab1_F hx | Ab1_gep hx | Ab2_addr hx | Ab3_addr hx | Ab3_F hx | Ab3_gep hx
+  | Ab_base hx | Ab_F hx | Ab_gep hx | Af1_vgep hx | Af1_F hx | Af1_gep hx | Af2_addr hx
+  | Af3_addr hx | Af3_F hx | Af3_gep hx | Af_base hx | Af_F hx | Af_gep hx | V_Ab hx | V_Af hx =>
+    cases hx
 
 /-- A program without loads; stores may occur (they do not change `Pts` without loads). -/
 def NoLoad {P O : Type} (g : Prog P O) : Prop := ∀ q p, Stmt.load q p ∉ g.stmts
@@ -419,7 +479,7 @@ inductive FiFree {P O : Type} (g : Prog P O) : P → O × Nat → Prop where
 
 /-- Every points-to fact has an erased flow from its object. -/
 theorem pts_fo {P O : Type} {g : Prog P O} (hm : NoLoad g) {p : P} {l : O × Nat}
-    (h : Pts g p l) : D (Edge g) true .Fo (.inr l.1) (.inl p) := by
+    (h : Pts g p l) : D (Edge g) .rooted .Fo (.inr l.1) (.inl p) := by
   induction h with
   | addr hs => exact .Fo_addr rfl (.edge (.addr hs))
   | copy hs _ ih => exact .Fo_F rfl ih (.F_copy .F_eps (.edge (.copy hs)))
@@ -429,7 +489,7 @@ theorem pts_fo {P O : Type} {g : Prog P O} (hm : NoLoad g) {p : P} {l : O × Nat
 
 /-- The same flow, reversed. -/
 theorem pts_fobar {P O : Type} {g : Prog P O} (hm : NoLoad g) {p : P} {l : O × Nat}
-    (h : Pts g p l) : D (Edge g) true .Fobar (.inl p) (.inr l.1) := by
+    (h : Pts g p l) : D (Edge g) .rooted .Fobar (.inl p) (.inr l.1) := by
   induction h with
   | addr hs => exact .Fobar_addr rfl (.edge (.addrbar hs))
   | copy hs _ ih => exact .Fobar_F rfl (.Fbar_copy (.edge (.copybar hs)) .Fbar_eps) ih
@@ -443,7 +503,7 @@ theorem pts_fobar {P O : Type} {g : Prog P O} (hm : NoLoad g) {p : P} {l : O × 
 theorem pts_split {P O : Type} {g : Prog P O} (hm : NoLoad g) {p : P} {l : O × Nat}
     (h : Pts g p l) :
     FiFree g p l ∨
-      (D (Edge g) true .Ft (.inr l.1) (.inl p) ∧ D (Edge g) true .Ftbar (.inl p) (.inr l.1)) := by
+      (D (Edge g) .rooted .Ft (.inr l.1) (.inl p) ∧ D (Edge g) .rooted .Ftbar (.inl p) (.inr l.1)) := by
   induction h with
   | addr hs hz => exact .inl (.addr hs hz)
   | copy hs _ ih =>
@@ -466,7 +526,7 @@ theorem pts_split {P O : Type} {g : Prog P O} (hm : NoLoad g) {p : P} {l : O × 
     it. -/
 theorem floor_sound {P O : Type} {g : Prog P O} (hm : NoLoad g) {p q : P}
     (h : MayAlias g p q) :
-    D (Edge g) true .V (.inl p) (.inl q) ∨ ∃ l, FiFree g p l ∧ FiFree g q l := by
+    D (Edge g) .rooted .V (.inl p) (.inl q) ∨ ∃ l, FiFree g p l ∧ FiFree g q l := by
   obtain ⟨l, hp, hq⟩ := h
   rcases pts_split hm hp with hp' | ⟨_, hpb⟩
   · rcases pts_split hm hq with hq' | ⟨hqt, _⟩
@@ -475,11 +535,291 @@ theorem floor_sound {P O : Type} {g : Prog P O} (hm : NoLoad g) {p q : P}
   · exact .inl (.V_Ft rfl hpb (pts_fo hm hq))
 
 /-- **The extended grammar derives the alias that `vgep_floor_unsound` shows master missing.** -/
-theorem floor_fixed : D (Edge floorEx) true .V (.inl 1) (.inl 2) :=
+theorem floor_fixed : D (Edge floorEx) .rooted .V (.inl 1) (.inl 2) :=
   .V_Ft rfl
     (.Ftbar_vgep rfl (.edge (.vgepbar (q := 1) (p := 0) (by decide)))
       (.Fobar_addr rfl (.edge (.addrbar (p := 0) (o := ()) (by decide)))))
     (.Fo_gep rfl (.Fo_addr rfl (.edge (.addr (p := 0) (o := ()) (by decide))))
       (.edge (.gep (q := 2) (p := 0) (k := 1) (by decide))))
+
+/-! ## The floor rules anchored at the variant GEP edges
+
+The rooted rules derive `Fo` from every object, whether or not a variant GEP is reached from it,
+and that is what costs CFL time in SVF. `Ext.anchored` writes the same two alias paths,
+`Ftbar Fo` and `Fobar Ft`, with nonterminals whose every derivation contains a variant GEP edge
+(see `AnchoredMeaning`), so a bottom-up solver derives them only around variant GEPs. Whether
+that is cheaper in SVF is not modelled here:
+```
+Ab1 -> vgepbar | Ab1 Fbar | Ab1 gepbar_i      Af1 -> vgep | F Af1 | gep_i Af1
+Ab2 -> Ab1 addrbar                            Af2 -> addr Af1
+Ab3 -> Ab2 addr | Ab3 F | Ab3 gep_i           Af3 -> addrbar Af2 | Fbar Af3 | gepbar_i Af3
+Ab  -> Ab3 | Fbar Ab | gepbar_i Ab            Af  -> Af3 | Af F | Af gep_i
+V   -> Ab | Af
+```
+`anchored_iff`: on any graph whose edges are terminals, the two grammars derive the same `V`
+(and the same master nonterminals), so `floor_sound` holds for the anchored rules as well. -/
+
+/-- The terminal symbols, the only labels `buildBigraph` puts on edges. -/
+def Terminal : Sym → Prop
+  | .addr | .addrbar | .copy | .copybar | .store | .storebar | .load | .loadbar => True
+  | .gep _ | .gepbar _ | .vgep | .vgepbar => True
+  | _ => False
+
+theorem edge_terminal {P O : Type} (g : Prog P O) :
+    ∀ X u v, Edge g X u v → Terminal X := by
+  intro X u v h; cases h <;> trivial
+
+/-- Reflexive-transitive closure, extended at the end. -/
+inductive Star {N : Type} (R : N → N → Prop) : N → N → Prop where
+  | refl {a} : Star R a a
+  | tail {a b c} : Star R a b → R b c → Star R a c
+
+theorem Star.head {N : Type} {R : N → N → Prop} {a b c : N} (hr : R a b) (h : Star R b c) :
+    Star R a c := by
+  induction h with
+  | refl => exact .tail .refl hr
+  | tail _ hr' ih => exact .tail ih hr'
+
+/-- Build a left-recursive nonterminal along a chain. -/
+theorem Star.build_tail {N : Type} {R : N → N → Prop} {P : N → N → Prop} {a b c : N}
+    (h0 : P a b) (step : ∀ {x y z}, P x y → R y z → P x z) (h : Star R b c) : P a c := by
+  induction h with
+  | refl => exact h0
+  | tail _ hr ih => exact step ih hr
+
+/-- Build a right-recursive nonterminal along a chain. -/
+theorem Star.build_head {N : Type} {R : N → N → Prop} {Q : N → N → Prop} {a b : N}
+    (step : ∀ {x y z}, R x y → Q y z → Q x z) (h : Star R a b) : ∀ {c}, Q b c → Q a c := by
+  induction h with
+  | refl => exact id
+  | tail _ hr ih => exact fun hq => ih (step hr hq)
+
+/-- One step of a label-erased flow forward (`F` or any `gep_i`) and backward. -/
+def Step {N : Type} (E : Sym → N → N → Prop) (e : Ext) (a b : N) : Prop :=
+  D E e .F a b ∨ ∃ i, D E e (.gep i) a b
+def StepBar {N : Type} (E : Sym → N → N → Prop) (e : Ext) (a b : N) : Prop :=
+  D E e .Fbar a b ∨ ∃ i, D E e (.gepbar i) a b
+
+/-- What a rooted derivation of each symbol means in the anchored grammar. -/
+def RootedMeaning {N : Type} (E : Sym → N → N → Prop) : Sym → N → N → Prop
+  | .Fo, u, v => ∃ w, D E .anchored .addr u w ∧ Star (Step E .anchored) w v
+  | .Fobar, u, v => ∃ w, Star (StepBar E .anchored) u w ∧ D E .anchored .addrbar w v
+  | .Ft, u, v => ∃ x y, (∃ w, D E .anchored .addr u w ∧ Star (Step E .anchored) w x) ∧
+      D E .anchored .vgep x y ∧ Star (Step E .anchored) y v
+  | .Ftbar, u, v => ∃ y x, Star (StepBar E .anchored) u y ∧ D E .anchored .vgepbar y x ∧
+      ∃ w, Star (StepBar E .anchored) x w ∧ D E .anchored .addrbar w v
+  | X, u, v => D E .anchored X u v
+
+/-- What an anchored derivation of each symbol means in the rooted grammar. -/
+def AnchoredMeaning {N : Type} (E : Sym → N → N → Prop) : Sym → N → N → Prop
+  | .Ab1, u, v => ∃ x, D E .rooted .vgepbar u x ∧ Star (StepBar E .rooted) x v
+  | .Ab2, u, v => D E .rooted .Ftbar u v
+  | .Ab3, u, v | .Ab, u, v => ∃ o, D E .rooted .Ftbar u o ∧ D E .rooted .Fo o v
+  | .Af1, u, v => ∃ x, Star (Step E .rooted) u x ∧ D E .rooted .vgep x v
+  | .Af2, u, v => D E .rooted .Ft u v
+  | .Af3, u, v | .Af, u, v => ∃ o, D E .rooted .Fobar u o ∧ D E .rooted .Ft o v
+  | X, u, v => D E .rooted X u v
+
+theorem rooted_to_anchored {N : Type} {E : Sym → N → N → Prop}
+    (hE : ∀ X u v, E X u v → Terminal X) {X : Sym} {u v : N} (h : D E .rooted X u v) :
+    RootedMeaning E X u v := by
+  induction h with
+  | @edge Y _ _ he =>
+    have ht := hE _ _ _ he
+    cases Y <;> (try simp only [Terminal] at ht) <;> exact D.edge he
+  | F_eps => exact D.F_eps
+  | F_copy _ _ ih₁ ih₂ => exact D.F_copy ih₁ ih₂
+  | F_addr _ _ ih₁ ih₂ => exact D.F_addr ih₁ ih₂
+  | F_store _ _ _ _ ih₁ ih₂ ih₃ ih₄ => exact D.F_store ih₁ ih₂ ih₃ ih₄
+  | F_mem _ _ _ ih₁ ih₂ ih₃ => exact D.F_mem ih₁ ih₂ ih₃
+  | F_FF _ _ ih₁ ih₂ => exact D.F_FF ih₁ ih₂
+  | Fbar_eps => exact D.Fbar_eps
+  | Fbar_copy _ _ ih₁ ih₂ => exact D.Fbar_copy ih₁ ih₂
+  | Fbar_addr _ _ ih₁ ih₂ => exact D.Fbar_addr ih₁ ih₂
+  | Fbar_load _ _ _ _ ih₁ ih₂ ih₃ ih₄ => exact D.Fbar_load ih₁ ih₂ ih₃ ih₄
+  | Fbar_mem _ _ _ ih₁ ih₂ ih₃ => exact D.Fbar_mem ih₁ ih₂ ih₃
+  | V_flow _ _ _ ih₁ ih₂ ih₃ => exact D.V_flow ih₁ ih₂ ih₃
+  | V_addr _ _ ih₁ ih₂ => exact D.V_addr ih₁ ih₂
+  | V_gep _ _ _ ih₁ ih₂ ih₃ => exact D.V_gep ih₁ ih₂ ih₃
+  | V_path _ _ _ ih₁ ih₂ ih₃ => exact D.V_path ih₁ ih₂ ih₃
+  | V_gepF _ _ _ ih₁ ih₂ ih₃ => exact D.V_gepF ih₁ ih₂ ih₃
+  | V_gepFbar _ _ _ ih₁ ih₂ ih₃ => exact D.V_gepFbar ih₁ ih₂ ih₃
+  | copy_vgep _ ih => exact D.copy_vgep ih
+  | copybar_vgep _ ih => exact D.copybar_vgep ih
+  | gep1_vgep _ _ _ ih₁ ih₂ ih₃ => exact D.gep1_vgep ih₁ ih₂ ih₃
+  | gep1_gep _ _ _ ih₁ ih₂ ih₃ => exact D.gep1_gep ih₁ ih₂ ih₃
+  | gepbar1_gep _ _ _ ih₁ ih₂ ih₃ => exact D.gepbar1_gep ih₁ ih₂ ih₃
+  | gepbar1_vgep _ _ _ ih₁ ih₂ ih₃ => exact D.gepbar1_vgep ih₁ ih₂ ih₃
+  | path_two _ _ ih₁ ih₂ => exact D.path_two ih₁ ih₂
+  | path_more _ _ ih₁ ih₂ => exact D.path_more ih₁ ih₂
+  | M_ls _ _ ih₁ ih₂ => exact D.M_ls ih₁ ih₂
+  | M_Fbar _ _ ih₁ ih₂ => exact D.M_Fbar ih₁ ih₂
+  | M_F _ _ _ ih₁ ih₂ ih₃ => exact D.M_F ih₁ ih₂ ih₃
+  | M_gep _ _ _ ih₁ ih₂ ih₃ => exact D.M_gep ih₁ ih₂ ih₃
+  | M_gepbar _ _ _ ih₁ ih₂ ih₃ => exact D.M_gepbar ih₁ ih₂ ih₃
+  | Mb_sl _ _ ih₁ ih₂ => exact D.Mb_sl ih₁ ih₂
+  | Mb_F _ _ ih₁ ih₂ => exact D.Mb_F ih₁ ih₂
+  | Mb_FF _ _ _ ih₁ ih₂ ih₃ => exact D.Mb_FF ih₁ ih₂ ih₃
+  | Mb_gep _ _ _ ih₁ ih₂ ih₃ => exact D.Mb_gep ih₁ ih₂ ih₃
+  | Mb_gepbar _ _ _ ih₁ ih₂ ih₃ => exact D.Mb_gepbar ih₁ ih₂ ih₃
+  | Fo_addr _ _ ih => exact ⟨_, ih, .refl⟩
+  | Fo_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨w, ha, hs⟩ := ih₁; exact ⟨w, ha, hs.tail (.inl ih₂)⟩
+  | Fo_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨w, ha, hs⟩ := ih₁; exact ⟨w, ha, hs.tail (.inr ⟨_, ih₂⟩)⟩
+  | Fobar_addr _ _ ih => exact ⟨_, .refl, ih⟩
+  | Fobar_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨w, hs, ha⟩ := ih₂; exact ⟨w, Star.head (.inl ih₁) hs, ha⟩
+  | Fobar_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨w, hs, ha⟩ := ih₂; exact ⟨w, Star.head (.inr ⟨_, ih₁⟩) hs, ha⟩
+  | Ft_vgep _ _ _ ih₁ ih₂ => exact ⟨_, _, ih₁, ih₂, .refl⟩
+  | Ft_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨x, y, h₁, h₂, hs⟩ := ih₁; exact ⟨x, y, h₁, h₂, hs.tail (.inl ih₂)⟩
+  | Ft_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨x, y, h₁, h₂, hs⟩ := ih₁; exact ⟨x, y, h₁, h₂, hs.tail (.inr ⟨_, ih₂⟩)⟩
+  | Ftbar_vgep _ _ _ ih₁ ih₂ => exact ⟨_, _, .refl, ih₁, ih₂⟩
+  | Ftbar_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨y, x, hs, h₁, h₂⟩ := ih₂; exact ⟨y, x, Star.head (.inl ih₁) hs, h₁, h₂⟩
+  | Ftbar_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨y, x, hs, h₁, h₂⟩ := ih₂; exact ⟨y, x, Star.head (.inr ⟨_, ih₁⟩) hs, h₁, h₂⟩
+  | @V_Ft p o q _ _ _ ih₁ ih₂ =>
+    obtain ⟨y, x, hs₁, hvb, w, hs₂, hab⟩ := ih₁
+    obtain ⟨a, ha, hs₃⟩ := ih₂
+    have h₁ : D E .anchored .Ab1 y w :=
+      Star.build_tail (R := StepBar E .anchored) (P := D E .anchored .Ab1) (D.Ab1_vgep rfl hvb)
+        (fun hp hr => hr.elim (D.Ab1_F rfl hp) fun ⟨_, hg⟩ => D.Ab1_gep rfl hp hg) hs₂
+    have h₃ : D E .anchored .Ab3 y q :=
+      Star.build_tail (R := Step E .anchored) (P := D E .anchored .Ab3) (D.Ab3_addr rfl (D.Ab2_addr rfl h₁ hab) ha)
+        (fun hp hr => hr.elim (D.Ab3_F rfl hp) fun ⟨_, hg⟩ => D.Ab3_gep rfl hp hg) hs₃
+    have h₄ : D E .anchored .Ab p q :=
+      Star.build_head (R := StepBar E .anchored) (Q := D E .anchored .Ab)
+        (fun hr hq => hr.elim (fun hf => D.Ab_F rfl hf hq) fun ⟨_, hg⟩ => D.Ab_gep rfl hg hq)
+        hs₁ (D.Ab_base rfl h₃)
+    exact D.V_Ab rfl h₄
+  | @V_Fo p o q _ _ _ ih₁ ih₂ =>
+    obtain ⟨w, hs₁, hab⟩ := ih₁
+    obtain ⟨x, y, ⟨a, ha, hs₂⟩, hv, hs₃⟩ := ih₂
+    have h₁ : D E .anchored .Af1 a y :=
+      Star.build_head (R := Step E .anchored) (Q := D E .anchored .Af1)
+        (fun hr hq => hr.elim (fun hf => D.Af1_F rfl hf hq) fun ⟨_, hg⟩ => D.Af1_gep rfl hg hq)
+        hs₂ (D.Af1_vgep rfl hv)
+    have h₃ : D E .anchored .Af3 p y :=
+      Star.build_head (R := StepBar E .anchored) (Q := D E .anchored .Af3)
+        (fun hr hq => hr.elim (fun hf => D.Af3_F rfl hf hq) fun ⟨_, hg⟩ => D.Af3_gep rfl hg hq)
+        hs₁ (D.Af3_addr rfl hab (D.Af2_addr rfl ha h₁))
+    have h₄ : D E .anchored .Af p q :=
+      Star.build_tail (R := Step E .anchored) (P := D E .anchored .Af) (D.Af_base rfl h₃)
+        (fun hp hr => hr.elim (D.Af_F rfl hp) fun ⟨_, hg⟩ => D.Af_gep rfl hp hg) hs₃
+    exact D.V_Af rfl h₄
+  | Ab1_vgep hx | Ab1_F hx | Ab1_gep hx | Ab2_addr hx | Ab3_addr hx | Ab3_F hx | Ab3_gep hx
+  | Ab_base hx | Ab_F hx | Ab_gep hx | Af1_vgep hx | Af1_F hx | Af1_gep hx | Af2_addr hx
+  | Af3_addr hx | Af3_F hx | Af3_gep hx | Af_base hx | Af_F hx | Af_gep hx | V_Ab hx | V_Af hx =>
+    cases hx
+
+theorem anchored_to_rooted {N : Type} {E : Sym → N → N → Prop}
+    (hE : ∀ X u v, E X u v → Terminal X) {X : Sym} {u v : N} (h : D E .anchored X u v) :
+    AnchoredMeaning E X u v := by
+  induction h with
+  | @edge Y _ _ he =>
+    have ht := hE _ _ _ he
+    cases Y <;> (try simp only [Terminal] at ht) <;> exact D.edge he
+  | F_eps => exact D.F_eps
+  | F_copy _ _ ih₁ ih₂ => exact D.F_copy ih₁ ih₂
+  | F_addr _ _ ih₁ ih₂ => exact D.F_addr ih₁ ih₂
+  | F_store _ _ _ _ ih₁ ih₂ ih₃ ih₄ => exact D.F_store ih₁ ih₂ ih₃ ih₄
+  | F_mem _ _ _ ih₁ ih₂ ih₃ => exact D.F_mem ih₁ ih₂ ih₃
+  | F_FF _ _ ih₁ ih₂ => exact D.F_FF ih₁ ih₂
+  | Fbar_eps => exact D.Fbar_eps
+  | Fbar_copy _ _ ih₁ ih₂ => exact D.Fbar_copy ih₁ ih₂
+  | Fbar_addr _ _ ih₁ ih₂ => exact D.Fbar_addr ih₁ ih₂
+  | Fbar_load _ _ _ _ ih₁ ih₂ ih₃ ih₄ => exact D.Fbar_load ih₁ ih₂ ih₃ ih₄
+  | Fbar_mem _ _ _ ih₁ ih₂ ih₃ => exact D.Fbar_mem ih₁ ih₂ ih₃
+  | V_flow _ _ _ ih₁ ih₂ ih₃ => exact D.V_flow ih₁ ih₂ ih₃
+  | V_addr _ _ ih₁ ih₂ => exact D.V_addr ih₁ ih₂
+  | V_gep _ _ _ ih₁ ih₂ ih₃ => exact D.V_gep ih₁ ih₂ ih₃
+  | V_path _ _ _ ih₁ ih₂ ih₃ => exact D.V_path ih₁ ih₂ ih₃
+  | V_gepF _ _ _ ih₁ ih₂ ih₃ => exact D.V_gepF ih₁ ih₂ ih₃
+  | V_gepFbar _ _ _ ih₁ ih₂ ih₃ => exact D.V_gepFbar ih₁ ih₂ ih₃
+  | copy_vgep _ ih => exact D.copy_vgep ih
+  | copybar_vgep _ ih => exact D.copybar_vgep ih
+  | gep1_vgep _ _ _ ih₁ ih₂ ih₃ => exact D.gep1_vgep ih₁ ih₂ ih₃
+  | gep1_gep _ _ _ ih₁ ih₂ ih₃ => exact D.gep1_gep ih₁ ih₂ ih₃
+  | gepbar1_gep _ _ _ ih₁ ih₂ ih₃ => exact D.gepbar1_gep ih₁ ih₂ ih₃
+  | gepbar1_vgep _ _ _ ih₁ ih₂ ih₃ => exact D.gepbar1_vgep ih₁ ih₂ ih₃
+  | path_two _ _ ih₁ ih₂ => exact D.path_two ih₁ ih₂
+  | path_more _ _ ih₁ ih₂ => exact D.path_more ih₁ ih₂
+  | M_ls _ _ ih₁ ih₂ => exact D.M_ls ih₁ ih₂
+  | M_Fbar _ _ ih₁ ih₂ => exact D.M_Fbar ih₁ ih₂
+  | M_F _ _ _ ih₁ ih₂ ih₃ => exact D.M_F ih₁ ih₂ ih₃
+  | M_gep _ _ _ ih₁ ih₂ ih₃ => exact D.M_gep ih₁ ih₂ ih₃
+  | M_gepbar _ _ _ ih₁ ih₂ ih₃ => exact D.M_gepbar ih₁ ih₂ ih₃
+  | Mb_sl _ _ ih₁ ih₂ => exact D.Mb_sl ih₁ ih₂
+  | Mb_F _ _ ih₁ ih₂ => exact D.Mb_F ih₁ ih₂
+  | Mb_FF _ _ _ ih₁ ih₂ ih₃ => exact D.Mb_FF ih₁ ih₂ ih₃
+  | Mb_gep _ _ _ ih₁ ih₂ ih₃ => exact D.Mb_gep ih₁ ih₂ ih₃
+  | Mb_gepbar _ _ _ ih₁ ih₂ ih₃ => exact D.Mb_gepbar ih₁ ih₂ ih₃
+  | Fo_addr hx | Fo_F hx | Fo_gep hx | Fobar_addr hx | Fobar_F hx | Fobar_gep hx | Ft_vgep hx
+  | Ft_F hx | Ft_gep hx | Ftbar_vgep hx | Ftbar_F hx | Ftbar_gep hx | V_Ft hx | V_Fo hx =>
+    cases hx
+  | Ab1_vgep _ _ ih => exact ⟨_, ih, .refl⟩
+  | Ab1_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨x, h, hs⟩ := ih₁; exact ⟨x, h, hs.tail (.inl ih₂)⟩
+  | Ab1_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨x, h, hs⟩ := ih₁; exact ⟨x, h, hs.tail (.inr ⟨_, ih₂⟩)⟩
+  | Ab2_addr _ _ _ ih₁ ih₂ =>
+    obtain ⟨x, hv, hs⟩ := ih₁
+    exact D.Ftbar_vgep rfl hv
+      (Star.build_head (R := StepBar E .rooted) (Q := D E .rooted .Fobar)
+        (fun hr hq => hr.elim (fun hf => D.Fobar_F rfl hf hq) fun ⟨_, hg⟩ => D.Fobar_gep rfl hg hq)
+        hs (D.Fobar_addr rfl ih₂))
+  | Ab3_addr _ _ _ ih₁ ih₂ => exact ⟨_, ih₁, D.Fo_addr rfl ih₂⟩
+  | Ab3_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨o, h₁, h₂⟩ := ih₁; exact ⟨o, h₁, D.Fo_F rfl h₂ ih₂⟩
+  | Ab3_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨o, h₁, h₂⟩ := ih₁; exact ⟨o, h₁, D.Fo_gep rfl h₂ ih₂⟩
+  | Ab_base _ _ ih => exact ih
+  | Ab_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨o, h₁, h₂⟩ := ih₂; exact ⟨o, D.Ftbar_F rfl ih₁ h₁, h₂⟩
+  | Ab_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨o, h₁, h₂⟩ := ih₂; exact ⟨o, D.Ftbar_gep rfl ih₁ h₁, h₂⟩
+  | Af1_vgep _ _ ih => exact ⟨_, .refl, ih⟩
+  | Af1_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨x, hs, hv⟩ := ih₂; exact ⟨x, Star.head (.inl ih₁) hs, hv⟩
+  | Af1_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨x, hs, hv⟩ := ih₂; exact ⟨x, Star.head (.inr ⟨_, ih₁⟩) hs, hv⟩
+  | Af2_addr _ _ _ ih₁ ih₂ =>
+    obtain ⟨x, hs, hv⟩ := ih₂
+    exact D.Ft_vgep rfl
+      (Star.build_tail (R := Step E .rooted) (P := D E .rooted .Fo) (D.Fo_addr rfl ih₁)
+        (fun hp hr => hr.elim (D.Fo_F rfl hp) fun ⟨_, hg⟩ => D.Fo_gep rfl hp hg) hs) hv
+  | Af3_addr _ _ _ ih₁ ih₂ => exact ⟨_, D.Fobar_addr rfl ih₁, ih₂⟩
+  | Af3_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨o, h₁, h₂⟩ := ih₂; exact ⟨o, D.Fobar_F rfl ih₁ h₁, h₂⟩
+  | Af3_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨o, h₁, h₂⟩ := ih₂; exact ⟨o, D.Fobar_gep rfl ih₁ h₁, h₂⟩
+  | Af_base _ _ ih => exact ih
+  | Af_F _ _ _ ih₁ ih₂ =>
+    obtain ⟨o, h₁, h₂⟩ := ih₁; exact ⟨o, h₁, D.Ft_F rfl h₂ ih₂⟩
+  | Af_gep _ _ _ ih₁ ih₂ =>
+    obtain ⟨o, h₁, h₂⟩ := ih₁; exact ⟨o, h₁, D.Ft_gep rfl h₂ ih₂⟩
+  | V_Ab _ _ ih => obtain ⟨o, h₁, h₂⟩ := ih; exact D.V_Ft rfl h₁ h₂
+  | V_Af _ _ ih => obtain ⟨o, h₁, h₂⟩ := ih; exact D.V_Fo rfl h₁ h₂
+
+/-- **The anchored rules derive exactly the aliases of the rooted rules**, on any graph whose
+    edges carry terminal labels (as `buildBigraph`'s do). -/
+theorem anchored_iff {N : Type} {E : Sym → N → N → Prop} (hE : ∀ X u v, E X u v → Terminal X)
+    {u v : N} : D E .rooted .V u v ↔ D E .anchored .V u v :=
+  ⟨rooted_to_anchored hE, anchored_to_rooted hE⟩
+
+/-- `floor_sound` for the anchored rules. -/
+theorem floor_sound_anchored {P O : Type} {g : Prog P O} (hm : NoLoad g) {p q : P}
+    (h : MayAlias g p q) :
+    D (Edge g) .anchored .V (.inl p) (.inl q) ∨ ∃ l, FiFree g p l ∧ FiFree g q l :=
+  (floor_sound hm h).imp (anchored_iff (edge_terminal g)).mp id
+
+/-- The anchored rules, too, only add to master's grammar. -/
+theorem D_mono_anchored {N : Type} {E : Sym → N → N → Prop}
+    (hE : ∀ X u v, E X u v → Terminal X) {u v : N} (h : D E .none .V u v) : D E .anchored .V u v :=
+  (anchored_iff hE).mp (D_mono h)
 
 end SvfGrammar
