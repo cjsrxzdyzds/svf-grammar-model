@@ -11,9 +11,14 @@ current grammar cannot express a sound "floor" for them. It then proposes gramma
 and proves them sound for programs without loads, and with loads relative to the grammar's own
 matched-label reasoning.
 
+A second file models SVF's other CFL alias analysis, the PEG grammar (`PEGGrammar.txt`) over the
+graph of `buildBiPEGgraph`, whose builder handles a variant GEP with a bounded backward walk. It
+shows where that walk loses aliases: beyond seven constraint edges, and at any depth for a pointer
+that passes through memory by two different pointers. Both predictions were confirmed in SVF.
+
 ## Results
 
-All proofs are in [`SvfGrammar.lean`](SvfGrammar.lean). They use no `sorry`; `floor_sound`
+The proofs about `PAGGrammar.txt` are in [`SvfGrammar.lean`](SvfGrammar.lean). They use no `sorry`; `floor_sound`
 and `D_mono` depend on no axioms, the others only on `propext`. `D E .none` is the grammar as in
 SVF, `D E .rooted` adds the proposed rules below, and `D E .anchored` adds the same rules in
 their anchored form.
@@ -28,6 +33,49 @@ their anchored form.
 | `floor_fixed` | With the proposed rules, the example of `vgep_floor_unsound` is derived. |
 | `anchored_iff` | The anchored form of the rules (below) derives exactly the same `V` as the rules, on any graph whose edges carry terminal labels, loads and stores included. So `floor_sound_anchored` and `D_mono_anchored` hold as well. |
 | `floor_sound_loads` | With loads and stores, the extended grammar derives every alias of the reference, given that the grammar as in SVF derives the aliases of value flows without a variant GEP (premise `hm`). The proposed rules leave no obligation of their own. `loadEx_hm` and `loadEx_alias` show the premise satisfiable in a program with a load and a variant GEP. |
+
+## The PEG grammar and its variant-GEP walk
+
+[`SvfPeg.lean`](SvfPeg.lean) models `PEGGrammar.txt` (`DP`) and the graph that
+`AliasCFLGraphBuilder::buildBiPEGgraph` builds for it (`PEdge`), loads and stores included. That
+builder adds no edge for a variant GEP `q = p + ?`. Instead `connectVGep(src, dst, 8)` walks
+backward from `p` over constraint in-edges of every kind, at depths 0 to 7, and adds `gep_k` edges
+to `q` from every visited node with an address in-edge from an object `o`, one for each field `k`
+of `o`. A store `*p = r` adds a copy edge from `r` into the node for `*p`, and a load `q = *p` one
+from that node into `q`; the node for `*p` is the object whose address `p` takes, or else a dummy
+node per store or load. The proofs use no `sorry`; `isolated` depends on no axioms,
+`peg_walk8_unsound` on `propext`, `Classical.choice` and `Quot.sound`, the others only on `propext`.
+
+| Theorem | Statement |
+|---|---|
+| `isolated` | On any graph, a node that no edge touches is related by any derivation only to itself. |
+| `into_gep_only` | If every edge into a node `t` is one `gep_i` edge from `s`, and every `gepbar_i` edge starts at `t`, then `V` relates no other node to `t`. |
+| `peg_walk8_unsound` | A pointer copied eight times from `&o` and then moved by a variable offset may alias `&o->f1`, but no PEG edge touches it, so PEG derives no alias. The bound of the walk makes PEG unsound. |
+| `peg_walk7_alias` | With seven copies the walk reaches `&o`, and PEG derives the alias. |
+| `peg_load_unsound` | `&o` stored through one copy of a cell's address and loaded back through another, then moved by a variable offset, may alias `&o->f1`, but PEG derives no alias, two constraint edges from the load. The walk follows the load to its own pointer and on to the cell's address, never to the store's pointer; it adds only `gep_0` edges from the one-field cell. |
+| `peg_load_alias` | When the store and the load go through the same pointer, the walk follows the store's in-edge to `&o`, and PEG derives the alias. |
+
+So the walk is unsound for two reasons. The bound is one; a larger bound moves it. The other is
+that a pointer which passes through memory is found only if the store goes through a pointer the
+walk visits, which no bound changes: which stores feed a load is an alias question, the one the
+analysis is answering.
+
+### The PEG walk in SVF
+
+These predictions were registered before a run on SVF master `898fda36` (GCC 11.4 Release build,
+Clang 21.1.0, `-O0` without `optnone`, `mem2reg`), on twelve small programs with one `MAYALIAS`
+check each: `&o` passed through k nested calls before the variable offset (k = 1 to 10), stored
+and loaded through two pointers (`put(&cell, &o)` and `get(&cell)`), or through one (a global).
+The distance `d` was read from SVF's own constraint graph before any analysis ran.
+- PEG passes exactly when `d` is at most 7: each call level is one copy edge, so k = 1 to 7 pass
+  and 8 to 10 fail.
+- PEG fails the two-pointer program and passes the one-pointer program. In the first, its only
+  edge into the offset pointer is `gep_0` from `&cell`.
+- Andersen passes all twelve; CFL with `PAGGrammar.txt` fails all twelve in all three solvers
+  (`vgep_floor_unsound`); with the rules proposed below it passes all twelve.
+- Not predicted: compiled as SVF's Test-Suite compiles (`generate_bc.sh` keeps `optnone`, so
+  `mem2reg` changes nothing), each call level costs three constraint edges (a copy, a store and a
+  load), and PEG passes only up to two call levels.
 
 ## The proposed rules
 
@@ -70,7 +118,10 @@ V   -> ... | Ab | Af;
   in SVF must derive the aliases of value flows without a variant GEP, which is not proved and
   which `chain_gap` shows can fail. The proof uses `F store V load` and its reverse, not
   `Memflow`.
-- The PEG grammar (`PEGGrammar.txt`) and its graph builder.
+- For the PEG grammar: SVF's skip of stores of the null pointer; pointers with several address
+  in-edges, where SVF's store and load each take one and the model takes all; any statement that
+  the PEG grammar derives every alias within the walk's reach. The PEG results are
+  counterexamples and their positive controls, not a soundness theorem.
 - Whether the POCR solvers agree with the plain solver.
 - Precision and cost.
 - SVF's normalizer (`CFGNormalizer`). It is assumed to keep the grammar's language.
@@ -90,17 +141,25 @@ lake build
 
 ## Examples for SVF
 
-[`examples/`](examples/) has the two counterexamples as inputs for SVF:
+[`examples/`](examples/) has the counterexamples of both files as inputs for SVF:
 - `floor.c`: a variable offset into a struct, which SVF makes a variant GEP already.
 - `chain1.ll`: two nested field GEPs against one, written by hand because Clang emits nested
   constant GEPs.
+- `peg-chain7.c`, `peg-chain8.c`: `&o` passed through seven or eight nested calls before the
+  variable offset (`peg_walk7_alias`, `peg_walk8_unsound`).
+- `peg-mem-split.c`, `peg-mem-same.c`: `&o` stored and loaded back through two pointers, or
+  through one (`peg_load_unsound`, `peg_load_alias`).
 
 `examples/run.sh <SVF checkout built in build-gcc/> <LLVM 21.1.0 bin>` runs Andersen and the four
-CFL modes on both files. [`examples/result-master.txt`](examples/result-master.txt) is the
-result on SVF master (`f9f032a4` and `898fda36` give the same ten results):
-- Andersen passes both.
-- CFL plain, POCR and hybrid fail both.
-- PEG fails `chain1.ll` and passes `floor.c`.
+CFL modes on all six files. [`examples/result-master.txt`](examples/result-master.txt) is the
+result on SVF master `898fda36` (GCC 11.4 Release build with assertions; Clang 21.1.0):
+- Andersen passes all six.
+- CFL plain, POCR and hybrid fail all six.
+- PEG passes `floor.c`, `peg-chain7.c` and `peg-mem-same.c`, and fails `chain1.ll`,
+  `peg-chain8.c` and `peg-mem-split.c`.
+
+The `floor.c` and `chain1.ll` results are the same as those of the earlier version of the script,
+which defined `MAYALIAS` instead of declaring it, on `f9f032a4` and `898fda36`.
 
 ## License
 

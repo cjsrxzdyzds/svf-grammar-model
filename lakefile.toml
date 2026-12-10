@@ -1,5 +1,8 @@
 name = "svf-grammar-model"
-defaultTargets = ["SvfGrammar"]
+defaultTargets = ["SvfGrammar", "SvfPeg"]
 
 [[lean_lib]]
 name = "SvfGrammar"
+
+[[lean_lib]]
+name = "SvfPeg"

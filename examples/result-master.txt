@@ -1,10 +1,30 @@
-chain1.ll      wpa -ander                               pass
-chain1.ll      cfl PAGGrammar.txt                       FAIL
-chain1.ll      cfl PAGGrammar.txt -pocr-alias           FAIL
-chain1.ll      cfl PAGGrammar.txt -pocr-hybrid          FAIL
-chain1.ll      cfl PEGGrammar.txt -peg-transfer         FAIL
-floor.m2r.ll   wpa -ander                               pass
-floor.m2r.ll   cfl PAGGrammar.txt                       FAIL
-floor.m2r.ll   cfl PAGGrammar.txt -pocr-alias           FAIL
-floor.m2r.ll   cfl PAGGrammar.txt -pocr-hybrid          FAIL
-floor.m2r.ll   cfl PEGGrammar.txt -peg-transfer         pass
+chain1.ll              wpa -ander                               pass
+chain1.ll              cfl PAGGrammar.txt                       FAIL
+chain1.ll              cfl PAGGrammar.txt -pocr-alias           FAIL
+chain1.ll              cfl PAGGrammar.txt -pocr-hybrid          FAIL
+chain1.ll              cfl PEGGrammar.txt -peg-transfer         FAIL
+floor.m2r.ll           wpa -ander                               pass
+floor.m2r.ll           cfl PAGGrammar.txt                       FAIL
+floor.m2r.ll           cfl PAGGrammar.txt -pocr-alias           FAIL
+floor.m2r.ll           cfl PAGGrammar.txt -pocr-hybrid          FAIL
+floor.m2r.ll           cfl PEGGrammar.txt -peg-transfer         pass
+peg-chain7.m2r.ll      wpa -ander                               pass
+peg-chain7.m2r.ll      cfl PAGGrammar.txt                       FAIL
+peg-chain7.m2r.ll      cfl PAGGrammar.txt -pocr-alias           FAIL
+peg-chain7.m2r.ll      cfl PAGGrammar.txt -pocr-hybrid          FAIL
+peg-chain7.m2r.ll      cfl PEGGrammar.txt -peg-transfer         pass
+peg-chain8.m2r.ll      wpa -ander                               pass
+peg-chain8.m2r.ll      cfl PAGGrammar.txt                       FAIL
+peg-chain8.m2r.ll      cfl PAGGrammar.txt -pocr-alias           FAIL
+peg-chain8.m2r.ll      cfl PAGGrammar.txt -pocr-hybrid          FAIL
+peg-chain8.m2r.ll      cfl PEGGrammar.txt -peg-transfer         FAIL
+peg-mem-split.m2r.ll   wpa -ander                               pass
+peg-mem-split.m2r.ll   cfl PAGGrammar.txt                       FAIL
+peg-mem-split.m2r.ll   cfl PAGGrammar.txt -pocr-alias           FAIL
+peg-mem-split.m2r.ll   cfl PAGGrammar.txt -pocr-hybrid          FAIL
+peg-mem-split.m2r.ll   cfl PEGGrammar.txt -peg-transfer         FAIL
+peg-mem-same.m2r.ll    wpa -ander                               pass
+peg-mem-same.m2r.ll    cfl PAGGrammar.txt                       FAIL
+peg-mem-same.m2r.ll    cfl PAGGrammar.txt -pocr-alias           FAIL
+peg-mem-same.m2r.ll    cfl PAGGrammar.txt -pocr-hybrid          FAIL
+peg-mem-same.m2r.ll    cfl PEGGrammar.txt -peg-transfer         pass
