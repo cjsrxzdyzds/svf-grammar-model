@@ -50,8 +50,11 @@ index its graph builder registers. Because SVF derives `Fo` from every object, w
 variant GEP is reached from it, the rules cost CFL time even where no variant GEP occurs.
 
 The anchored form writes the same two alias paths with nonterminals whose every derivation
-contains a variant GEP edge, so a bottom-up solver derives them only around variant GEPs. Its
-cost in SVF has not been measured.
+contains a variant GEP edge, so a bottom-up solver derives them only around variant GEPs. In SVF
+(master `898fda36`) it is accepted as written and derives the same verdicts and the same number of
+alias edges as the rules above, on every file of SVF's Test-Suite, as `anchored_iff` predicts. It
+is not cheaper, though: on the C++ container tests with variant GEPs it takes 1.11 to 1.28 times
+the CFL time of the rules above, and up to 1.86 times when byte-offset GEPs are also variant.
 
 ```
 Ab1 -> vgepbar | Ab1 Fbar | Ab1 gepbar_i;      Af1 -> vgep | F Af1 | gep_i Af1;
@@ -69,7 +72,7 @@ V   -> ... | Ab | Af;
   `Memflow`.
 - The PEG grammar (`PEGGrammar.txt`) and its graph builder.
 - Whether the POCR solvers agree with the plain solver.
-- Precision and cost; the anchored form's cost in particular.
+- Precision and cost.
 - SVF's normalizer (`CFGNormalizer`). It is assumed to keep the grammar's language.
 - Attribute instantiation. An attributed production `X_i` is read here for every label, while
   SVF instantiates it only for the labels its graph builder registers. A non-derivation in the

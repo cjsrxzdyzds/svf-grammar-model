@@ -553,8 +553,9 @@ theorem floor_fixed : D (Edge floorEx) .rooted .V (.inl 1) (.inl 2) :=
 The rooted rules derive `Fo` from every object, whether or not a variant GEP is reached from it,
 and that is what costs CFL time in SVF. `Ext.anchored` writes the same two alias paths,
 `Ftbar Fo` and `Fobar Ft`, with nonterminals whose every derivation contains a variant GEP edge
-(see `AnchoredMeaning`), so a bottom-up solver derives them only around variant GEPs. Whether
-that is cheaper in SVF is not modelled here:
+(see `AnchoredMeaning`), so a bottom-up solver derives them only around variant GEPs. Cost is
+not modelled here; measured in SVF, the anchored form derives the same `V` edges and is not
+cheaper (1.1 to 1.9 times the rooted rules' CFL time where variant GEPs occur):
 ```
 Ab1 -> vgepbar | Ab1 Fbar | Ab1 gepbar_i      Af1 -> vgep | F Af1 | gep_i Af1
 Ab2 -> Ab1 addrbar                            Af2 -> addr Af1
