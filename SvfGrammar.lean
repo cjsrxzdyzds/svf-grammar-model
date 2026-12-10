@@ -45,9 +45,15 @@ pointer with field labels erased; `Ft`, such a flow through a variant GEP; and
 - `anchored_iff`: the same rules written with nonterminals anchored at the variant GEP edges
   (`D E .anchored`, so that SVF need not derive `Fo` for every object) derive exactly the same
   `V`; `floor_sound_anchored` and `D_mono_anchored` follow.
+- `floor_sound_loads`: with loads and stores, the extended grammar derives every alias of the
+  reference, given that master's rules derive the aliases of value flows without a variant GEP
+  (the premise `hm`; `chain_gap` shows master does not always). So the floor rules leave no
+  obligation of their own. `loadEx_hm` and `loadEx_alias` show the premise satisfiable and the
+  conclusion used through memory and a variant GEP; `floor_sound_loads_anchored` follows.
 
-What this is not: a soundness or completeness theorem for the grammar. Loads (and so the memory
-flows `F store V load` and `Memflow`, through which `Fo` also passes in SVF), the PEG grammar
+What this is not: a soundness or completeness theorem for the grammar. With loads, soundness is
+relative to master's matched-label reasoning (`hm`), which is not proved and is known incomplete;
+the proof uses only `F store V load` and `loadbar V storebar Fbar`, not `Memflow`. The PEG grammar
 (`PEGGrammar.txt`, with its own builder `buildBiPEGgraph`) and the POCR solvers' equivalence with
 the plain solver are not covered. Nor is precision: `Fo` erases labels and ignores object sizes,
 so the extended grammar may relate pointers the reference keeps apart; by construction, each use
@@ -821,5 +827,153 @@ theorem floor_sound_anchored {P O : Type} {g : Prog P O} (hm : NoLoad g) {p q : 
 theorem D_mono_anchored {N : Type} {E : Sym → N → N → Prop}
     (hE : ∀ X u v, E X u v → Terminal X) {u v : N} (h : D E .none .V u v) : D E .anchored .V u v :=
   (anchored_iff hE).mp (D_mono h)
+
+/-! ## Loads: the floor rules reduce soundness to master's matched labels
+
+With loads, a points-to fact can flow through memory: `q = *p` reads what `*p' = r` stored when
+`p` and `p'` may point to the same location. The grammar follows that flow only if it derives the
+side alias `V p' p`, so a missing alias anywhere can cut a flow elsewhere, and `floor_sound`'s
+disjunction does not localize. The statement here is conditional instead. `FiFreeL` is the part of
+`Pts` whose value flow has no field-insensitive step (the side aliases at loads may use any). If
+master's grammar derives `V` for every two pointers with such facts in one location (`hm`), then
+the extended grammar derives every alias of the reference, loads and stores included. So the
+floor rules leave no obligation of their own; what remains is master's matched-label reasoning,
+which `chain_gap` shows incomplete (the chain sums proposed in #1978 narrow it). -/
+
+/-- The points-to facts whose value flow has no field-insensitive statement. At a load the two
+    pointers that meet in memory may have any points-to fact. -/
+inductive FiFreeL {P O : Type} (g : Prog P O) : P → O × Nat → Prop where
+  | addr {p o} : Stmt.addr p o ∈ g.stmts → 0 < g.size o → FiFreeL g p (o, 0)
+  | copy {q p l} : Stmt.copy q p ∈ g.stmts → FiFreeL g p l → FiFreeL g q l
+  | gep {q p k o f} : Stmt.gep q p k ∈ g.stmts → FiFreeL g p (o, f) → f + k < g.size o →
+      FiFreeL g q (o, f + k)
+  | load {q p p' r l l'} : Stmt.load q p ∈ g.stmts → Pts g p l → Stmt.store p' r ∈ g.stmts →
+      Pts g p' l → FiFreeL g r l' → FiFreeL g q l'
+
+/-- What the extended grammar derives for one points-to fact: the erased flow from its object
+    both ways, and either a value flow without a variant GEP or a flow through one, both ways. -/
+def Reach {P O : Type} (g : Prog P O) (p : P) (l : O × Nat) : Prop :=
+  D (Edge g) .rooted .Fo (.inr l.1) (.inl p) ∧ D (Edge g) .rooted .Fobar (.inl p) (.inr l.1) ∧
+    (FiFreeL g p l ∨
+      (D (Edge g) .rooted .Ft (.inr l.1) (.inl p) ∧ D (Edge g) .rooted .Ftbar (.inl p) (.inr l.1)))
+
+/-- Two facts in one location give the alias, through the floor rules when either passes a
+    variant GEP, and through master's rules (`hm`) otherwise. -/
+theorem reach_alias {P O : Type} {g : Prog P O}
+    (hm : ∀ p q l, FiFreeL g p l → FiFreeL g q l → D (Edge g) .rooted .V (.inl p) (.inl q))
+    {p q : P} {l : O × Nat} (hp : Reach g p l) (hq : Reach g q l) :
+    D (Edge g) .rooted .V (.inl p) (.inl q) := by
+  obtain ⟨_, hpob, hps⟩ := hp
+  obtain ⟨hqo, _, hqs⟩ := hq
+  rcases hps with hpf | ⟨_, hptb⟩
+  · rcases hqs with hqf | ⟨hqt, _⟩
+    · exact hm p q l hpf hqf
+    · exact .V_Fo rfl hpob hqt
+  · exact .V_Ft rfl hptb hqo
+
+/-- Every points-to fact is reached, given master's matched-label aliases. -/
+theorem pts_reach {P O : Type} {g : Prog P O}
+    (hm : ∀ p q l, FiFreeL g p l → FiFreeL g q l → D (Edge g) .rooted .V (.inl p) (.inl q))
+    {p : P} {l : O × Nat} (h : Pts g p l) : Reach g p l := by
+  induction h with
+  | addr hs hz =>
+    exact ⟨.Fo_addr rfl (.edge (.addr hs)), .Fobar_addr rfl (.edge (.addrbar hs)),
+      .inl (.addr hs hz)⟩
+  | copy hs _ ih =>
+    obtain ⟨ho, hob, hsp⟩ := ih
+    have hf : D (Edge g) .rooted .F _ _ := .F_copy .F_eps (.edge (.copy hs))
+    have hb : D (Edge g) .rooted .Fbar _ _ := .Fbar_copy (.edge (.copybar hs)) .Fbar_eps
+    exact ⟨.Fo_F rfl ho hf, .Fobar_F rfl hb hob,
+      hsp.imp (FiFreeL.copy hs) fun ⟨ht, htb⟩ => ⟨.Ft_F rfl ht hf, .Ftbar_F rfl hb htb⟩⟩
+  | gep hs _ hz ih =>
+    obtain ⟨ho, hob, hsp⟩ := ih
+    exact ⟨.Fo_gep rfl ho (.edge (.gep hs)), .Fobar_gep rfl (.edge (.gepbar hs)) hob,
+      hsp.imp (fun hf => FiFreeL.gep hs hf hz) fun ⟨ht, htb⟩ =>
+        ⟨.Ft_gep rfl ht (.edge (.gep hs)), .Ftbar_gep rfl (.edge (.gepbar hs)) htb⟩⟩
+  | fi hs _ _ ih =>
+    obtain ⟨ho, hob, _⟩ := ih
+    have hf : D (Edge g) .rooted .F _ _ := .F_copy .F_eps (.copy_vgep (.edge (.vgep hs)))
+    have hb : D (Edge g) .rooted .Fbar _ _ :=
+      .Fbar_copy (.copybar_vgep (.edge (.vgepbar hs))) .Fbar_eps
+    exact ⟨.Fo_F rfl ho hf, .Fobar_F rfl hb hob,
+      .inr ⟨.Ft_vgep rfl ho (.edge (.vgep hs)), .Ftbar_vgep rfl (.edge (.vgepbar hs)) hob⟩⟩
+  | load hl hp hst hp' _ ihp ihp' ihr =>
+    have hv : D (Edge g) .rooted .V _ _ := reach_alias hm ihp' ihp
+    have hvb : D (Edge g) .rooted .V _ _ := reach_alias hm ihp ihp'
+    have hf : D (Edge g) .rooted .F _ _ := .F_store .F_eps (.edge (.store hst)) hv (.edge (.load hl))
+    have hb : D (Edge g) .rooted .Fbar _ _ :=
+      .Fbar_load (.edge (.loadbar hl)) hvb (.edge (.storebar hst)) .Fbar_eps
+    obtain ⟨ho, hob, hsp⟩ := ihr
+    exact ⟨.Fo_F rfl ho hf, .Fobar_F rfl hb hob,
+      hsp.imp (FiFreeL.load hl hp hst hp') fun ⟨ht, htb⟩ => ⟨.Ft_F rfl ht hf, .Ftbar_F rfl hb htb⟩⟩
+
+/-- **With loads, the extended grammar derives every alias of the reference, given that master's
+    rules derive the aliases of value flows without a variant GEP** (`hm`). The floor rules add no
+    obligation of their own. -/
+theorem floor_sound_loads {P O : Type} {g : Prog P O}
+    (hm : ∀ p q l, FiFreeL g p l → FiFreeL g q l → D (Edge g) .rooted .V (.inl p) (.inl q))
+    {p q : P} (h : MayAlias g p q) : D (Edge g) .rooted .V (.inl p) (.inl q) := by
+  obtain ⟨l, hp, hq⟩ := h
+  exact reach_alias hm (pts_reach hm hp) (pts_reach hm hq)
+
+/-- The same for the anchored rules: the premise is stated for the rooted grammar, which derives
+    the same `V` (`anchored_iff`). -/
+theorem floor_sound_loads_anchored {P O : Type} {g : Prog P O}
+    (hm : ∀ p q l, FiFreeL g p l → FiFreeL g q l → D (Edge g) .rooted .V (.inl p) (.inl q))
+    {p q : P} (h : MayAlias g p q) : D (Edge g) .anchored .V (.inl p) (.inl q) :=
+  (anchored_iff (edge_terminal g)).mp (floor_sound_loads hm h)
+
+/-! The premise `hm` is satisfiable with a load and a variant GEP. `loadEx`: `c` is a one-field
+cell, `o` a two-field struct; `0 = &c; 1 = &o; 2 = 1 + ?; *0 = 2; 3 = *0; 4 = &1->f1`. Pointer 3
+reaches field 1 of `o` only through memory and the variant GEP, and pointer 4 through field 1. -/
+
+/-- The program of the example; objects `false` (`c`, one field) and `true` (`o`, two fields). -/
+def loadEx : Prog Nat Bool where
+  stmts := [.addr 0 false, .addr 1 true, .fi 2 1, .store 0 2, .load 3 0, .gep 4 1 1]
+  size := fun b => if b then 2 else 1
+
+/-- The value flows of `loadEx` without a variant GEP: one pointer per location. -/
+theorem loadEx_fifree {p : Nat} {l : Bool × Nat} (h : FiFreeL loadEx p l) :
+    (p = 0 ∧ l = (false, 0)) ∨ (p = 1 ∧ l = (true, 0)) ∨ (p = 4 ∧ l = (true, 1)) := by
+  induction h with
+  | addr hs _ =>
+    simp [loadEx] at hs
+    rcases hs with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp
+  | copy hs => simp [loadEx] at hs
+  | gep hs _ _ ih =>
+    simp [loadEx] at hs
+    obtain ⟨rfl, rfl, rfl⟩ := hs
+    rcases ih with ⟨h, _⟩ | ⟨_, h⟩ | ⟨h, _⟩
+    · exact absurd h (by decide)
+    · cases h; simp
+    · exact absurd h (by decide)
+  | load _ _ hst _ _ ih =>
+    simp [loadEx] at hst
+    obtain ⟨rfl, rfl⟩ := hst
+    rcases ih with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> exact absurd h (by decide)
+
+/-- Master's rules derive the aliases `hm` asks for in `loadEx`. -/
+theorem loadEx_hm : ∀ p q l, FiFreeL loadEx p l → FiFreeL loadEx q l →
+    D (Edge loadEx) .rooted .V (.inl p) (.inl q) := by
+  intro p q l hp hq
+  have v0 : D (Edge loadEx) .rooted .V (.inl 0) (.inl 0) :=
+    .V_addr (.edge (.addrbar (o := false) (by decide))) (.edge (.addr (by decide)))
+  have v1 : D (Edge loadEx) .rooted .V (.inl 1) (.inl 1) :=
+    .V_addr (.edge (.addrbar (o := true) (by decide))) (.edge (.addr (by decide)))
+  have v4 : D (Edge loadEx) .rooted .V (.inl 4) (.inl 4) :=
+    .V_gep (i := 1) (.edge (.gepbar (by decide))) v1 (.edge (.gep (by decide)))
+  rcases loadEx_fifree hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases loadEx_fifree hq with ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ <;>
+    first | exact v0 | exact v1 | exact v4 | exact absurd h (by decide)
+
+/-- **The load case is not vacuous**: in `loadEx`, which satisfies `hm`, the extended grammar
+    derives the alias of 3 and 4, which runs through memory and a variant GEP. -/
+theorem loadEx_alias : D (Edge loadEx) .rooted .V (.inl 3) (.inl 4) := by
+  have h0 : Pts loadEx 0 (false, 0) := .addr (by decide) (by decide)
+  have h1 : Pts loadEx 1 (true, 0) := .addr (by decide) (by decide)
+  have h2 : Pts loadEx 2 (true, 1) := .fi (f := 0) (by decide) h1 (by decide)
+  have h3 : Pts loadEx 3 (true, 1) := .load (p := 0) (by decide) h0 (by decide) h0 h2
+  have h4 : Pts loadEx 4 (true, 1) := .gep (k := 1) (by decide) h1 (by decide)
+  exact floor_sound_loads loadEx_hm ⟨_, h3, h4⟩
 
 end SvfGrammar

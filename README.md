@@ -8,7 +8,8 @@ points-to over flattened field indices, which is what SVF's Andersen analysis co
 The model was written for SVF's handling of GEPs whose field is not known, such as byte-offset
 GEPs (`getelementptr i8, ptr %p, i64 8`; SVF-tools/SVF#1657, #1978, #1980). It shows that the
 current grammar cannot express a sound "floor" for them. It then proposes grammar rules that can,
-and proves them sound for programs without loads.
+and proves them sound for programs without loads, and with loads relative to the grammar's own
+matched-label reasoning.
 
 ## Results
 
@@ -26,6 +27,7 @@ their anchored form.
 | `floor_sound` | With the proposed rules, in a program without loads, every alias of the reference is derived, unless both pointers reach the same field without a variant GEP. That remaining case is the grammar's own, with the gap of `chain_gap`. |
 | `floor_fixed` | With the proposed rules, the example of `vgep_floor_unsound` is derived. |
 | `anchored_iff` | The anchored form of the rules (below) derives exactly the same `V` as the rules, on any graph whose edges carry terminal labels, loads and stores included. So `floor_sound_anchored` and `D_mono_anchored` hold as well. |
+| `floor_sound_loads` | With loads and stores, the extended grammar derives every alias of the reference, given that the grammar as in SVF derives the aliases of value flows without a variant GEP (premise `hm`). The proposed rules leave no obligation of their own. `loadEx_hm` and `loadEx_alias` show the premise satisfiable in a program with a load and a variant GEP. |
 
 ## The proposed rules
 
@@ -61,8 +63,10 @@ V   -> ... | Ab | Af;
 
 ## What the model does not cover
 
-- Loads. Without loads, stores do not change the reference, so the memory flows
-  (`F store V load`, `Memflow`) are not exercised.
+- Loads, unconditionally. With loads, soundness is relative to the premise `hm`: the grammar as
+  in SVF must derive the aliases of value flows without a variant GEP, which is not proved and
+  which `chain_gap` shows can fail. The proof uses `F store V load` and its reverse, not
+  `Memflow`.
 - The PEG grammar (`PEGGrammar.txt`) and its graph builder.
 - Whether the POCR solvers agree with the plain solver.
 - Precision and cost; the anchored form's cost in particular.
