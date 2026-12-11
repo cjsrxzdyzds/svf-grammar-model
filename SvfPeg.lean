@@ -28,6 +28,10 @@ Results:
   never to the store's pointer, so it adds `gep_0` edges from the cell's address only.
 - `peg_load_alias`: when the store and the load go through the same pointer, the walk follows the
   store's in-edge to `&o` and PEG derives the alias.
+- Phase E, at the end of the file: with a `vgep` edge instead of the walk and the rooted rules of
+  `SvfGrammar` over PEG's own `F` (`DV`, `PEdgeV`), `pegv_sound` derives every alias of the
+  reference given PEG's own matched-label aliases; `walk8_rooted` and `memEx_rooted` derive the
+  two aliases above, and `memEx_matched` shows the premise satisfiable with memory.
 
 The builder (`PEdge`) is modelled with loads and stores: a store `*p = r` adds a copy edge from `r`
 into the node for `*p`, a load `q = *p` one from that node into `q`. The node for `*p` is the object
@@ -53,6 +57,8 @@ open SvfGrammar
 inductive PSym where
   | addr | addrbar | copy | copybar | gep (i : Nat) | gepbar (i : Nat)
   | F | Fbar | V | M | ArrayPath | Memcpy
+  -- phase E: the variant GEP terminal and the rooted rules' nonterminals
+  | vgep | vgepbar | Fo | Fobar | Ft | Ftbar
   deriving DecidableEq
 
 /-- The derivations of `PEGGrammar.txt` over a graph `E`, one constructor per alternative. An
@@ -108,7 +114,7 @@ theorem isolated {N : Type} {E : PSym → N → N → Prop} {n : N}
 
 /-- The terminals of `PEGGrammar.txt`: the labels of graph edges. -/
 def PSym.Terminal : PSym → Prop
-  | .addr | .addrbar | .copy | .copybar | .gep _ | .gepbar _ => True
+  | .addr | .addrbar | .copy | .copybar | .gep _ | .gepbar _ | .vgep | .vgepbar => True
   | _ => False
 
 /-- A derivation of a terminal is an edge: no production has a terminal head. -/
@@ -410,5 +416,349 @@ theorem peg_load_alias :
     exact .V_gep (i := 1)
       (.edge (.vgepbar (q := 5) (p := 4) (o := true) (by decide) v2 (by decide) (by decide)))
       .V_eps (.edge (.gep (q := 6) (by decide)))
+
+/-! ## Variant GEPs as grammar rules (phase E)
+
+A replacement for the walk. The builder adds a `vgep` edge and its reverse for each variant GEP,
+as `buildBigraph` does for the PAG grammar (`PEdgeV`), and the PEG grammar gets the rooted rules of
+`SvfGrammar` over PEG's own `F` (`DV`):
+```
+V     -> ... | Ftbar Fo | Fobar Ft;
+Fo    -> addr | Fo F | Fo gep_i | Fo vgep;
+Fobar -> addrbar | Fbar Fobar | gepbar_i Fobar | vgepbar Fobar;
+Ft    -> Fo vgep | Ft F | Ft gep_i;
+Ftbar -> vgepbar Fobar | Fbar Ftbar | gepbar_i Ftbar;
+```
+`Fo` is the flow from an object with field labels erased and `Ft` such a flow through a variant
+GEP. The PEG grammar has no `copy -> vgep`, so `Fo` passes variant GEPs itself. PEG's `F` already
+passes through memory (`copy M copy`, with `M -> addr V addrbar` over the dereference nodes), so
+the rules follow a pointer through stores and loads, which the walk cannot.
+
+Results:
+- `DP.toDV`: the rules only add derivations.
+- `pegv_sound`: given that PEG's own rules derive the aliases of value flows without a variant GEP
+  (`hm`, as in `SvfGrammar.floor_sound_loads`), the extended grammar derives every alias of the
+  reference, loads and stores included. The rules leave no obligation of their own.
+- `walk8_rooted`, `memEx_rooted`: the two programs PEG's walk misses are derived.
+
+Not covered: precision (the rules relate a pointer through a variant GEP to every pointer derived
+from the same object, as Andersen's analysis does), cost, and the premise `hm`, which is PEG's own
+matched-label reasoning. -/
+
+/-- The derivations of `PEGGrammar.txt` with the rooted rules: every production of `DP` and the
+    rules above. -/
+inductive DV {N : Type} (E : PSym → N → N → Prop) : PSym → N → N → Prop where
+  | edge {X u v} : E X u v → DV E X u v
+  | F_eps {u} : DV E .F u u
+  | F_copy {u w v} : DV E .F u w → DV E .copy w v → DV E .F u v
+  | F_copyM {u w x v} : DV E .F u w → DV E .copy w x → DV E .M x v → DV E .F u v
+  | Fbar_eps {u} : DV E .Fbar u u
+  | Fbar_copy {u w v} : DV E .Fbar u w → DV E .copybar w v → DV E .Fbar u v
+  | Fbar_Mcopy {u w x v} : DV E .Fbar u w → DV E .M w x → DV E .copybar x v → DV E .Fbar u v
+  | M_addr {u w x v} : DV E .addr u w → DV E .V w x → DV E .addrbar x v → DV E .M u v
+  | V_flow {u w x v} : DV E .Fbar u w → DV E .V w x → DV E .F x v → DV E .V u v
+  | V_gep {i u w x v} : DV E (.gepbar i) u w → DV E .V w x → DV E (.gep i) x v → DV E .V u v
+  | V_M {u v} : DV E .M u v → DV E .V u v
+  | V_eps {u} : DV E .V u u
+  | V_memcpy {i u w x v} : DV E (.gepbar i) u w → DV E .Memcpy w x → DV E (.gep i) x v →
+      DV E .V u v
+  | V_memcpybar {i u w x v} : DV E (.gep i) u w → DV E .Memcpy w x → DV E (.gepbar i) x v →
+      DV E .V u v
+  | V_array {u w x v} : DV E .ArrayPath u w → DV E .V w x → DV E (.gep 0) x v → DV E .V u v
+  | AP_two {u w v} : DV E (.gepbar 0) u w → DV E (.gepbar 0) w v → DV E .ArrayPath u v
+  | AP_more {u w v} : DV E .ArrayPath u w → DV E (.gepbar 0) w v → DV E .ArrayPath u v
+  | MC_addr {u w x v} : DV E .addrbar u w → DV E .V w x → DV E .addr x v → DV E .Memcpy u v
+  | MC_gep {i u w x v} : DV E (.gep i) u w → DV E .Memcpy w x → DV E (.gepbar i) x v →
+      DV E .Memcpy u v
+  | MC_F {u w x v} : DV E .F u w → DV E .Memcpy w x → DV E .Fbar x v → DV E .Memcpy u v
+  -- Fo -> addr | Fo F | Fo gep_i | Fo vgep
+  | Fo_addr {u v} : DV E .addr u v → DV E .Fo u v
+  | Fo_F {u w v} : DV E .Fo u w → DV E .F w v → DV E .Fo u v
+  | Fo_gep {i u w v} : DV E .Fo u w → DV E (.gep i) w v → DV E .Fo u v
+  | Fo_vgep {u w v} : DV E .Fo u w → DV E .vgep w v → DV E .Fo u v
+  -- Fobar -> addrbar | Fbar Fobar | gepbar_i Fobar | vgepbar Fobar
+  | Fobar_addr {u v} : DV E .addrbar u v → DV E .Fobar u v
+  | Fobar_F {u w v} : DV E .Fbar u w → DV E .Fobar w v → DV E .Fobar u v
+  | Fobar_gep {i u w v} : DV E (.gepbar i) u w → DV E .Fobar w v → DV E .Fobar u v
+  | Fobar_vgep {u w v} : DV E .vgepbar u w → DV E .Fobar w v → DV E .Fobar u v
+  -- Ft -> Fo vgep | Ft F | Ft gep_i
+  | Ft_vgep {u w v} : DV E .Fo u w → DV E .vgep w v → DV E .Ft u v
+  | Ft_F {u w v} : DV E .Ft u w → DV E .F w v → DV E .Ft u v
+  | Ft_gep {i u w v} : DV E .Ft u w → DV E (.gep i) w v → DV E .Ft u v
+  -- Ftbar -> vgepbar Fobar | Fbar Ftbar | gepbar_i Ftbar
+  | Ftbar_vgep {u w v} : DV E .vgepbar u w → DV E .Fobar w v → DV E .Ftbar u v
+  | Ftbar_F {u w v} : DV E .Fbar u w → DV E .Ftbar w v → DV E .Ftbar u v
+  | Ftbar_gep {i u w v} : DV E (.gepbar i) u w → DV E .Ftbar w v → DV E .Ftbar u v
+  -- V -> Ftbar Fo | Fobar Ft
+  | V_Ft {u w v} : DV E .Ftbar u w → DV E .Fo w v → DV E .V u v
+  | V_Fo {u w v} : DV E .Fobar u w → DV E .Ft w v → DV E .V u v
+
+/-- **The rules only add derivations**: over any graph, whatever `PEGGrammar.txt` derives, the
+    extended grammar derives. -/
+theorem DP.toDV {N : Type} {E : PSym → N → N → Prop} {X : PSym} {u v : N} (h : DP E X u v) :
+    DV E X u v := by
+  induction h with
+  | edge he => exact .edge he
+  | F_eps => exact .F_eps
+  | F_copy _ _ ih₁ ih₂ => exact .F_copy ih₁ ih₂
+  | F_copyM _ _ _ ih₁ ih₂ ih₃ => exact .F_copyM ih₁ ih₂ ih₃
+  | Fbar_eps => exact .Fbar_eps
+  | Fbar_copy _ _ ih₁ ih₂ => exact .Fbar_copy ih₁ ih₂
+  | Fbar_Mcopy _ _ _ ih₁ ih₂ ih₃ => exact .Fbar_Mcopy ih₁ ih₂ ih₃
+  | M_addr _ _ _ ih₁ ih₂ ih₃ => exact .M_addr ih₁ ih₂ ih₃
+  | V_flow _ _ _ ih₁ ih₂ ih₃ => exact .V_flow ih₁ ih₂ ih₃
+  | V_gep _ _ _ ih₁ ih₂ ih₃ => exact .V_gep ih₁ ih₂ ih₃
+  | V_M _ ih => exact .V_M ih
+  | V_eps => exact .V_eps
+  | V_memcpy _ _ _ ih₁ ih₂ ih₃ => exact .V_memcpy ih₁ ih₂ ih₃
+  | V_memcpybar _ _ _ ih₁ ih₂ ih₃ => exact .V_memcpybar ih₁ ih₂ ih₃
+  | V_array _ _ _ ih₁ ih₂ ih₃ => exact .V_array ih₁ ih₂ ih₃
+  | AP_two _ _ ih₁ ih₂ => exact .AP_two ih₁ ih₂
+  | AP_more _ _ ih₁ ih₂ => exact .AP_more ih₁ ih₂
+  | MC_addr _ _ _ ih₁ ih₂ ih₃ => exact .MC_addr ih₁ ih₂ ih₃
+  | MC_gep _ _ _ ih₁ ih₂ ih₃ => exact .MC_gep ih₁ ih₂ ih₃
+  | MC_F _ _ _ ih₁ ih₂ ih₃ => exact .MC_F ih₁ ih₂ ih₃
+
+/-- The edges of the builder without the walk: `buildBiPEGgraph`'s edges for addresses, copies,
+    normal GEPs, stores and loads, as in `PEdge`, and for a variant GEP `q = p + ?` one `vgep` edge
+    from `p` to `q` with its reverse. -/
+inductive PEdgeV {P O : Type} (g : Prog P O) : PSym → PNode P O → PNode P O → Prop where
+  | addr {p o} : Stmt.addr p o ∈ g.stmts → PEdgeV g .addr (.cg (.inr o)) (.cg (.inl p))
+  | addrbar {p o} : Stmt.addr p o ∈ g.stmts → PEdgeV g .addrbar (.cg (.inl p)) (.cg (.inr o))
+  | copy {q p} : Stmt.copy q p ∈ g.stmts → PEdgeV g .copy (.cg (.inl p)) (.cg (.inl q))
+  | copybar {q p} : Stmt.copy q p ∈ g.stmts → PEdgeV g .copybar (.cg (.inl q)) (.cg (.inl p))
+  | gep {q p k} : Stmt.gep q p k ∈ g.stmts → PEdgeV g (.gep k) (.cg (.inl p)) (.cg (.inl q))
+  | gepbar {q p k} : Stmt.gep q p k ∈ g.stmts → PEdgeV g (.gepbar k) (.cg (.inl q)) (.cg (.inl p))
+  | vgep {q p} : Stmt.fi q p ∈ g.stmts → PEdgeV g .vgep (.cg (.inl p)) (.cg (.inl q))
+  | vgepbar {q p} : Stmt.fi q p ∈ g.stmts → PEdgeV g .vgepbar (.cg (.inl q)) (.cg (.inl p))
+  | store {p r d} : Stmt.store p r ∈ g.stmts → Deref g p (.derefStore p r) d →
+      PEdgeV g .copy (.cg (.inl r)) d
+  | storebar {p r d} : Stmt.store p r ∈ g.stmts → Deref g p (.derefStore p r) d →
+      PEdgeV g .copybar d (.cg (.inl r))
+  | load {q p d} : Stmt.load q p ∈ g.stmts → Deref g p (.derefLoad q p) d →
+      PEdgeV g .copy d (.cg (.inl q))
+  | loadbar {q p d} : Stmt.load q p ∈ g.stmts → Deref g p (.derefLoad q p) d →
+      PEdgeV g .copybar (.cg (.inl q)) d
+  | storeDummy {p r} : Stmt.store p r ∈ g.stmts → (∀ o, Stmt.addr p o ∉ g.stmts) →
+      PEdgeV g .addr (.derefStore p r) (.cg (.inl p))
+  | storeDummybar {p r} : Stmt.store p r ∈ g.stmts → (∀ o, Stmt.addr p o ∉ g.stmts) →
+      PEdgeV g .addrbar (.cg (.inl p)) (.derefStore p r)
+  | loadDummy {q p} : Stmt.load q p ∈ g.stmts → (∀ o, Stmt.addr p o ∉ g.stmts) →
+      PEdgeV g .addr (.derefLoad q p) (.cg (.inl p))
+  | loadDummybar {q p} : Stmt.load q p ∈ g.stmts → (∀ o, Stmt.addr p o ∉ g.stmts) →
+      PEdgeV g .addrbar (.cg (.inl p)) (.derefLoad q p)
+
+/-- A store `*p = r` has a node for `*p` with a copy edge from `r` and an address edge to `p`,
+    both ways. -/
+theorem store_deref {P O : Type} {g : Prog P O} {p r : P} (hs : Stmt.store p r ∈ g.stmts) :
+    ∃ d, PEdgeV g .copy (.cg (.inl r)) d ∧ PEdgeV g .copybar d (.cg (.inl r)) ∧
+      PEdgeV g .addr d (.cg (.inl p)) ∧ PEdgeV g .addrbar (.cg (.inl p)) d := by
+  by_cases h : ∃ o, Stmt.addr p o ∈ g.stmts
+  · obtain ⟨o, ho⟩ := h
+    exact ⟨_, .store hs (.obj ho), .storebar hs (.obj ho), .addr ho, .addrbar ho⟩
+  · have hn : ∀ o, Stmt.addr p o ∉ g.stmts := fun o ho => h ⟨o, ho⟩
+    exact ⟨_, .store hs (.fresh hn), .storebar hs (.fresh hn), .storeDummy hs hn,
+      .storeDummybar hs hn⟩
+
+/-- A load `q = *p` has a node for `*p` with a copy edge to `q` and an address edge to `p`, both
+    ways. -/
+theorem load_deref {P O : Type} {g : Prog P O} {q p : P} (hl : Stmt.load q p ∈ g.stmts) :
+    ∃ d, PEdgeV g .copy d (.cg (.inl q)) ∧ PEdgeV g .copybar (.cg (.inl q)) d ∧
+      PEdgeV g .addr d (.cg (.inl p)) ∧ PEdgeV g .addrbar (.cg (.inl p)) d := by
+  by_cases h : ∃ o, Stmt.addr p o ∈ g.stmts
+  · obtain ⟨o, ho⟩ := h
+    exact ⟨_, .load hl (.obj ho), .loadbar hl (.obj ho), .addr ho, .addrbar ho⟩
+  · have hn : ∀ o, Stmt.addr p o ∉ g.stmts := fun o ho => h ⟨o, ho⟩
+    exact ⟨_, .load hl (.fresh hn), .loadbar hl (.fresh hn), .loadDummy hl hn,
+      .loadDummybar hl hn⟩
+
+/-- PEG's own matched-label aliases: `V` for every two pointers with value flows into one location
+    without a variant GEP. The premise of `pegv_sound`. -/
+def PegMatched {P O : Type} (g : Prog P O) : Prop :=
+  ∀ p q l, FiFreeL g p l → FiFreeL g q l → DV (PEdgeV g) .V (.cg (.inl p)) (.cg (.inl q))
+
+/-- What the extended grammar derives for one points-to fact, as `SvfGrammar.Reach`. -/
+def ReachV {P O : Type} (g : Prog P O) (p : P) (l : O × Nat) : Prop :=
+  DV (PEdgeV g) .Fo (.cg (.inr l.1)) (.cg (.inl p)) ∧
+    DV (PEdgeV g) .Fobar (.cg (.inl p)) (.cg (.inr l.1)) ∧
+    (FiFreeL g p l ∨ (DV (PEdgeV g) .Ft (.cg (.inr l.1)) (.cg (.inl p)) ∧
+      DV (PEdgeV g) .Ftbar (.cg (.inl p)) (.cg (.inr l.1))))
+
+/-- Two facts in one location give the alias. -/
+theorem reachV_alias {P O : Type} {g : Prog P O} (hm : PegMatched g) {p q : P} {l : O × Nat}
+    (hp : ReachV g p l) (hq : ReachV g q l) : DV (PEdgeV g) .V (.cg (.inl p)) (.cg (.inl q)) := by
+  obtain ⟨_, hpob, hps⟩ := hp
+  obtain ⟨hqo, _, hqs⟩ := hq
+  rcases hps with hpf | ⟨_, hptb⟩
+  · rcases hqs with hqf | ⟨hqt, _⟩
+    · exact hm p q l hpf hqf
+    · exact .V_Fo hpob hqt
+  · exact .V_Ft hptb hqo
+
+/-- Every points-to fact is reached. At a load, the flow goes from the stored value into the
+    store's node for `*p'`, through `M` to the load's node for `*p`, and out to the loaded
+    pointer; `M` needs the alias of `p'` and `p`, which the induction provides. -/
+theorem pts_reachV {P O : Type} {g : Prog P O} (hm : PegMatched g) {p : P} {l : O × Nat}
+    (h : Pts g p l) : ReachV g p l := by
+  induction h with
+  | addr hs hz =>
+    exact ⟨.Fo_addr (.edge (.addr hs)), .Fobar_addr (.edge (.addrbar hs)), .inl (.addr hs hz)⟩
+  | copy hs _ ih =>
+    obtain ⟨ho, hob, hsp⟩ := ih
+    have hf : DV (PEdgeV g) .F _ _ := .F_copy .F_eps (.edge (.copy hs))
+    have hb : DV (PEdgeV g) .Fbar _ _ := .Fbar_copy .Fbar_eps (.edge (.copybar hs))
+    exact ⟨.Fo_F ho hf, .Fobar_F hb hob,
+      hsp.imp (FiFreeL.copy hs) fun ⟨ht, htb⟩ => ⟨.Ft_F ht hf, .Ftbar_F hb htb⟩⟩
+  | gep hs _ hz ih =>
+    obtain ⟨ho, hob, hsp⟩ := ih
+    exact ⟨.Fo_gep ho (.edge (.gep hs)), .Fobar_gep (.edge (.gepbar hs)) hob,
+      hsp.imp (fun hf => FiFreeL.gep hs hf hz) fun ⟨ht, htb⟩ =>
+        ⟨.Ft_gep ht (.edge (.gep hs)), .Ftbar_gep (.edge (.gepbar hs)) htb⟩⟩
+  | fi hs _ _ ih =>
+    obtain ⟨ho, hob, _⟩ := ih
+    exact ⟨.Fo_vgep ho (.edge (.vgep hs)), .Fobar_vgep (.edge (.vgepbar hs)) hob,
+      .inr ⟨.Ft_vgep ho (.edge (.vgep hs)), .Ftbar_vgep (.edge (.vgepbar hs)) hob⟩⟩
+  | load hl hp hst hp' _ ihp ihp' ihr =>
+    have hv := reachV_alias hm ihp' ihp
+    have hvb := reachV_alias hm ihp ihp'
+    obtain ⟨ds, hcs, hcsb, has, hasb⟩ := store_deref hst
+    obtain ⟨dl, hcl, hclb, hal, halb⟩ := load_deref hl
+    have hf : DV (PEdgeV g) .F _ _ :=
+      .F_copy (.F_copyM .F_eps (.edge hcs) (.M_addr (.edge has) hv (.edge halb))) (.edge hcl)
+    have hb : DV (PEdgeV g) .Fbar _ _ :=
+      .Fbar_Mcopy (.Fbar_copy .Fbar_eps (.edge hclb)) (.M_addr (.edge hal) hvb (.edge hasb))
+        (.edge hcsb)
+    obtain ⟨ho, hob, hsp⟩ := ihr
+    exact ⟨.Fo_F ho hf, .Fobar_F hb hob,
+      hsp.imp (FiFreeL.load hl hp hst hp') fun ⟨ht, htb⟩ => ⟨.Ft_F ht hf, .Ftbar_F hb htb⟩⟩
+
+/-- **Without the walk, the rooted rules make PEG sound for variant GEPs**: given PEG's own
+    matched-label aliases (`hm`), the extended grammar over the builder's edges with `vgep` edges
+    derives every alias of the reference, through memory and at any distance. -/
+theorem pegv_sound {P O : Type} {g : Prog P O} (hm : PegMatched g) {p q : P}
+    (h : MayAlias g p q) : DV (PEdgeV g) .V (.cg (.inl p)) (.cg (.inl q)) := by
+  obtain ⟨l, hp, hq⟩ := h
+  exact reachV_alias hm (pts_reachV hm hp) (pts_reachV hm hq)
+
+/-- **The bound is gone**: in `walk8Ex` the extended grammar derives the alias of 9 and 10, eight
+    copies from `&o`. -/
+theorem walk8_rooted : DV (PEdgeV walk8Ex) .V (.cg (.inl 9)) (.cg (.inl 10)) := by
+  have b0 : DV (PEdgeV walk8Ex) .Fobar (.cg (.inl 0)) (.cg (.inr ())) :=
+    .Fobar_addr (.edge (.addrbar (by decide)))
+  have step : ∀ n, Stmt.copy (n + 1) n ∈ walk8Ex.stmts →
+      DV (PEdgeV walk8Ex) .Fobar (.cg (.inl n)) (.cg (.inr ())) →
+      DV (PEdgeV walk8Ex) .Fobar (.cg (.inl (n + 1))) (.cg (.inr ())) :=
+    fun _ hs hb => .Fobar_F (.Fbar_copy .Fbar_eps (.edge (.copybar hs))) hb
+  have b8 := step 7 (by decide) (step 6 (by decide) (step 5 (by decide) (step 4 (by decide)
+    (step 3 (by decide) (step 2 (by decide) (step 1 (by decide) (step 0 (by decide) b0)))))))
+  have o10 : DV (PEdgeV walk8Ex) .Fo (.cg (.inr ())) (.cg (.inl 10)) :=
+    .Fo_gep (i := 1) (.Fo_addr (.edge (.addr (p := 0) (by decide))))
+      (.edge (.gep (q := 10) (p := 0) (by decide)))
+  exact .V_Ft (.Ftbar_vgep (.edge (.vgepbar (q := 9) (p := 8) (by decide))) b8) o10
+
+/-- **Memory is followed**: in `memEx` the extended grammar derives the alias of 5 and 6, where
+    `&o` is stored through one copy of `&c` and loaded through another. -/
+theorem memEx_rooted : DV (PEdgeV memEx) .V (.cg (.inl 5)) (.cg (.inl 6)) := by
+  have n1 : ∀ o, Stmt.addr 1 o ∉ memEx.stmts := by intro o; cases o <;> decide
+  have n2 : ∀ o, Stmt.addr 2 o ∉ memEx.stmts := by intro o; cases o <;> decide
+  have hs : Stmt.store 1 3 ∈ memEx.stmts := by decide
+  have hl : Stmt.load 4 2 ∈ memEx.stmts := by decide
+  have v12 : DV (PEdgeV memEx) .V (.cg (.inl 1)) (.cg (.inl 2)) :=
+    .V_flow (.Fbar_copy .Fbar_eps (.edge (.copybar (q := 1) (p := 0) (by decide)))) .V_eps
+      (.F_copy .F_eps (.edge (.copy (q := 2) (p := 0) (by decide))))
+  have v21 : DV (PEdgeV memEx) .V (.cg (.inl 2)) (.cg (.inl 1)) :=
+    .V_flow (.Fbar_copy .Fbar_eps (.edge (.copybar (q := 2) (p := 0) (by decide)))) .V_eps
+      (.F_copy .F_eps (.edge (.copy (q := 1) (p := 0) (by decide))))
+  have o3 : DV (PEdgeV memEx) .Fo (.cg (.inr true)) (.cg (.inl 3)) :=
+    .Fo_addr (.edge (.addr (by decide)))
+  have b3 : DV (PEdgeV memEx) .Fobar (.cg (.inl 3)) (.cg (.inr true)) :=
+    .Fobar_addr (.edge (.addrbar (by decide)))
+  have f43 : DV (PEdgeV memEx) .Fbar (.cg (.inl 4)) (.cg (.inl 3)) :=
+    .Fbar_Mcopy (.Fbar_copy .Fbar_eps (.edge (.loadbar hl (.fresh n2))))
+      (.M_addr (.edge (.loadDummy hl n2)) v21 (.edge (.storeDummybar hs n1)))
+      (.edge (.storebar hs (.fresh n1)))
+  exact .V_Ft (.Ftbar_vgep (.edge (.vgepbar (q := 5) (p := 4) (by decide))) (.Fobar_F f43 b3))
+    (.Fo_gep (i := 1) o3 (.edge (.gep (by decide))))
+
+
+/-- The value flows of `memEx` without a variant GEP: `&c` and its two copies, `&o` and the
+    pointer loaded back, and `&o->f1`. -/
+theorem memEx_fifree {p : Nat} {l : Bool × Nat} (h : FiFreeL memEx p l) :
+    (l = (false, 0) ∧ (p = 0 ∨ p = 1 ∨ p = 2)) ∨ (l = (true, 0) ∧ (p = 3 ∨ p = 4)) ∨
+      (l = (true, 1) ∧ p = 6) := by
+  induction h with
+  | addr hs _ => simp [memEx] at hs; rcases hs with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp
+  | copy hs _ ih =>
+    simp [memEx] at hs
+    rcases hs with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases ih with ⟨rfl, _⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> simp_all
+  | gep hs _ _ ih =>
+    simp [memEx] at hs
+    obtain ⟨rfl, rfl, rfl⟩ := hs
+    rcases ih with ⟨_, h⟩ | ⟨h, _⟩ | ⟨_, h⟩
+    · simp at h
+    · cases h; simp
+    · simp at h
+  | load hl _ hst _ _ ih =>
+    simp [memEx] at hl hst
+    obtain ⟨rfl, rfl⟩ := hl
+    obtain ⟨rfl, rfl⟩ := hst
+    rcases ih with ⟨_, h⟩ | ⟨rfl, _⟩ | ⟨_, h⟩
+    · simp at h
+    · simp
+    · simp at h
+
+/-- **The premise of `pegv_sound` is satisfiable with memory**: PEG's own rules derive the
+    matched-label aliases of `memEx`, including `&o` with the pointer loaded back. -/
+theorem memEx_matched : PegMatched memEx := by
+  have n1 : ∀ o, Stmt.addr 1 o ∉ memEx.stmts := by intro o; cases o <;> decide
+  have n2 : ∀ o, Stmt.addr 2 o ∉ memEx.stmts := by intro o; cases o <;> decide
+  have hs : Stmt.store 1 3 ∈ memEx.stmts := by decide
+  have hl : Stmt.load 4 2 ∈ memEx.stmts := by decide
+  have fb : ∀ a, a = 0 ∨ a = 1 ∨ a = 2 → DV (PEdgeV memEx) .Fbar (.cg (.inl a)) (.cg (.inl 0)) := by
+    rintro a (rfl | rfl | rfl)
+    · exact .Fbar_eps
+    · exact .Fbar_copy .Fbar_eps (.edge (.copybar (q := 1) (by decide)))
+    · exact .Fbar_copy .Fbar_eps (.edge (.copybar (q := 2) (by decide)))
+  have ff : ∀ b, b = 0 ∨ b = 1 ∨ b = 2 → DV (PEdgeV memEx) .F (.cg (.inl 0)) (.cg (.inl b)) := by
+    rintro b (rfl | rfl | rfl)
+    · exact .F_eps
+    · exact .F_copy .F_eps (.edge (.copy (q := 1) (by decide)))
+    · exact .F_copy .F_eps (.edge (.copy (q := 2) (by decide)))
+  have vc : ∀ a b, (a = 0 ∨ a = 1 ∨ a = 2) → (b = 0 ∨ b = 1 ∨ b = 2) →
+      DV (PEdgeV memEx) .V (.cg (.inl a)) (.cg (.inl b)) :=
+    fun a b ha hb => .V_flow (fb a ha) .V_eps (ff b hb)
+  have gb : ∀ a, a = 3 ∨ a = 4 → DV (PEdgeV memEx) .Fbar (.cg (.inl a)) (.cg (.inl 3)) := by
+    rintro a (rfl | rfl)
+    · exact .Fbar_eps
+    · exact .Fbar_Mcopy (.Fbar_copy .Fbar_eps (.edge (.loadbar hl (.fresh n2))))
+        (.M_addr (.edge (.loadDummy hl n2)) (vc 2 1 (by simp) (by simp))
+          (.edge (.storeDummybar hs n1)))
+        (.edge (.storebar hs (.fresh n1)))
+  have gf : ∀ b, b = 3 ∨ b = 4 → DV (PEdgeV memEx) .F (.cg (.inl 3)) (.cg (.inl b)) := by
+    rintro b (rfl | rfl)
+    · exact .F_eps
+    · exact .F_copy (.F_copyM .F_eps (.edge (.store hs (.fresh n1)))
+        (.M_addr (.edge (.storeDummy hs n1)) (vc 1 2 (by simp) (by simp))
+          (.edge (.loadDummybar hl n2))))
+        (.edge (.load hl (.fresh n2)))
+  intro p q l hp hq
+  rcases memEx_fifree hp with ⟨rfl, hp'⟩ | ⟨rfl, hp'⟩ | ⟨rfl, rfl⟩ <;>
+    rcases memEx_fifree hq with ⟨h, hq'⟩ | ⟨h, hq'⟩ | ⟨h, rfl⟩ <;>
+    first
+      | (simp at h; done)
+      | exact vc p q hp' hq'
+      | exact .V_flow (gb p hp') .V_eps (gf q hq')
+      | exact .V_eps
+
+/-- `memEx`'s alias follows from `pegv_sound` with the premise discharged. -/
+theorem memEx_sound : DV (PEdgeV memEx) .V (.cg (.inl 5)) (.cg (.inl 6)) := by
+  have h0 : Pts memEx 0 (false, 0) := .addr (by decide) (by decide)
+  have h1 : Pts memEx 1 (false, 0) := .copy (by decide) h0
+  have h2 : Pts memEx 2 (false, 0) := .copy (by decide) h0
+  have h3 : Pts memEx 3 (true, 0) := .addr (by decide) (by decide)
+  have h4 : Pts memEx 4 (true, 0) := .load (by decide) h2 (by decide) h1 h3
+  have h5 : Pts memEx 5 (true, 1) := .fi (f := 0) (by decide) h4 (by decide)
+  have h6 : Pts memEx 6 (true, 1) := .gep (k := 1) (by decide) h3 (by decide)
+  exact pegv_sound memEx_matched ⟨_, h5, h6⟩
 
 end SvfPeg

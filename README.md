@@ -54,11 +54,31 @@ node per store or load. The proofs use no `sorry`; `isolated` depends on no axio
 | `peg_walk7_alias` | With seven copies the walk reaches `&o`, and PEG derives the alias. |
 | `peg_load_unsound` | `&o` stored through one copy of a cell's address and loaded back through another, then moved by a variable offset, may alias `&o->f1`, but PEG derives no alias, two constraint edges from the load. The walk follows the load to its own pointer and on to the cell's address, never to the store's pointer; it adds only `gep_0` edges from the one-field cell. |
 | `peg_load_alias` | When the store and the load go through the same pointer, the walk follows the store's in-edge to `&o`, and PEG derives the alias. |
+| `DP.toDV` | The rooted rules for PEG (below) only add derivations to `PEGGrammar.txt`. |
+| `pegv_sound` | With a `vgep` edge for each variant GEP instead of the walk (`PEdgeV`), `PEGGrammar.txt` with the rooted rules (`DV`) derives every alias of the reference, loads and stores included, given that its own rules derive the aliases of value flows without a variant GEP. |
+| `walk8_rooted`, `memEx_rooted` | The two aliases the walk misses (`peg_walk8_unsound`, `peg_load_unsound`) are derived. |
+| `memEx_matched`, `memEx_sound` | The premise of `pegv_sound` holds in the memory example, so `pegv_sound` applies to it. |
 
 So the walk is unsound for two reasons. The bound is one; a larger bound moves it. The other is
 that a pointer which passes through memory is found only if the store goes through a pointer the
 walk visits, which no bound changes: which stores feed a load is an alias question, the one the
 analysis is answering.
+
+The repair is to leave that question to the grammar. The builder adds a variant GEP as a `vgep`
+edge, as it does for `PAGGrammar.txt`, and `PEGGrammar.txt` gets the rooted rules over its own `F`,
+which already passes through memory (`copy M copy`, with `M -> addr V addrbar`). The PEG grammar
+has no `copy -> vgep`, so `Fo` and `Fobar` pass variant GEPs themselves:
+
+```
+Fo    -> addr | Fo F | Fo gep_i | Fo vgep;
+Fobar -> addrbar | Fbar Fobar | gepbar_i Fobar | vgepbar Fobar;
+Ft    -> Fo vgep | Ft F | Ft gep_i;
+Ftbar -> vgepbar Fobar | Fbar Ftbar | gepbar_i Ftbar;
+V     -> ... | Ftbar Fo | Fobar Ft;
+```
+
+`DP.toDV` depends on no axioms; `walk8_rooted`, `memEx_rooted` and `memEx_matched` on `propext`;
+`pegv_sound` and `memEx_sound` on `propext`, `Classical.choice` and `Quot.sound`.
 
 ### The PEG walk in SVF
 
@@ -120,8 +140,9 @@ V   -> ... | Ab | Af;
   `Memflow`.
 - For the PEG grammar: SVF's skip of stores of the null pointer; pointers with several address
   in-edges, where SVF's store and load each take one and the model takes all; any statement that
-  the PEG grammar derives every alias within the walk's reach. The PEG results are
-  counterexamples and their positive controls, not a soundness theorem.
+  the PEG grammar derives every alias within the walk's reach. For the walk, the results are
+  counterexamples and their positive controls; for the rooted rules, `pegv_sound` is relative to
+  the premise that PEG's own rules derive the aliases of value flows without a variant GEP.
 - Whether the POCR solvers agree with the plain solver.
 - Precision and cost.
 - SVF's normalizer (`CFGNormalizer`). It is assumed to keep the grammar's language.
