@@ -1,8 +1,26 @@
 name = "svf-grammar-model"
-defaultTargets = ["SvfGrammar", "SvfPeg"]
+defaultTargets = ["SvfGrammar", "SvfPeg", "SvfField0", "SvfChainSum", "SvfFlowSplit", "SvfRooted", "SvfPegValue", "SvfField0Copy"]
 
 [[lean_lib]]
 name = "SvfGrammar"
 
 [[lean_lib]]
 name = "SvfPeg"
+
+[[lean_lib]]
+name = "SvfField0"
+
+[[lean_lib]]
+name = "SvfChainSum"
+
+[[lean_lib]]
+name = "SvfFlowSplit"
+
+[[lean_lib]]
+name = "SvfRooted"
+
+[[lean_lib]]
+name = "SvfPegValue"
+
+[[lean_lib]]
+name = "SvfField0Copy"

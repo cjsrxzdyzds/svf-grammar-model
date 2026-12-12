@@ -16,6 +16,9 @@ graph of `buildBiPEGgraph`, whose builder handles a variant GEP with a bounded b
 shows where that walk loses aliases: beyond seven constraint edges, and at any depth for a pointer
 that passes through memory by two different pointers. Both predictions were confirmed in SVF.
 
+Six further files (below) treat a GEP to field 0, chains of GEPs whose labels differ but sum to
+the same field, byte offsets, a binary form of the flow rules, and what PEG's `V` means.
+
 ## Results
 
 The proofs about `PAGGrammar.txt` are in [`SvfGrammar.lean`](SvfGrammar.lean). They use no `sorry`; `floor_sound`
@@ -131,6 +134,26 @@ Ab3 -> Ab2 addr | Ab3 F | Ab3 gep_i;           Af3 -> addrbar Af2 | Fbar Af3 | g
 Ab  -> Ab3 | Fbar Ab | gepbar_i Ab;            Af  -> Af3 | Af F | Af gep_i;
 V   -> ... | Ab | Af;
 ```
+
+## Field 0, chain sums, byte offsets and grammar shape
+
+Six further files build on the two above. They use no `sorry`; their main theorems depend on no
+axioms or on `propext`, `Classical.choice` and `Quot.sound` only. "The floor rules" are the
+proposed rules below. Each file's header lists what it does not cover.
+
+| File | Theorems | Statement |
+|---|---|---|
+| [`SvfField0.lean`](SvfField0.lean) | `field0_gap`, `peg_field0_gap` | A pointer to a struct and a pointer to its first field hold the same address, but no grammar modelled relates them: neither `PAGGrammar.txt`, with or without the floor rules, nor `PEGGrammar.txt`, with the walk or the rooted rules (SVF-tools/SVF#1987). |
+| | `zero_mono`, `field0_fixed`, `peg_field0_fixed` | The repair `copy -> gep_0; copybar -> gepbar_0` only adds derivations, and derives that alias in both grammars. |
+| | `field0_floor_sound`, `field0_sound_loads` | With the repair and the floor rules, every alias of the reference is derived in a program without loads, except where two GEP chains with the same sum and different labels reach one field (`chain_gap`); with loads, relative to the premise `hm`. |
+| [`SvfChainSum.lean`](SvfChainSum.lean) | `unary_floor_sound`, `unary_sound_loads` | Read `gep q p k` as `k` unit GEPs along a spine of nodes shared by every GEP from `p`, with `q` a copy of spine node `k`, so a GEP to field 0 is a copy. With the floor rules, master's grammar then derives every alias of the reference in a program without loads, chain sums and the first field included; with loads, relative to `hm`. |
+| | `runsum_copy_gap` | Summing runs of consecutive GEP edges instead leaves underived a field reached through a copy between two GEPs. |
+| [`SvfFlowSplit.lean`](SvfFlowSplit.lean) | `split_iff`, `peg_split_iff` | Rewriting `V -> Fbar V F` as `V -> Fbar V \| V F`, and likewise the `Memflow`, `Memflowbar` and `Memcpy` rules, derives exactly the same edges of every symbol in both grammars. The binary rules leave SVF's normalizer no temporary symbol to add. |
+| [`SvfRooted.lean`](SvfRooted.lean) | `floor_covers`, `rooted_covers`, `rooted_le_floor` | With byte GEPs (`q = p + C` bytes) and a field layout per object, two abstractions cover the reference: the floor (every byte GEP is variant) and a rooted rule (a byte GEP from a pointer to a known field becomes a constant GEP to the field it reaches). The rooted rule refines the floor. |
+| | `floor_cfl_sound`, `rooted_cfl_sound` | In a program without loads, with the spine and the floor rules, CFL derives every alias of the byte-offset reference under either abstraction. |
+| | `rooted_without_spine_loses` | Without the spine, the rooted rule loses an alias that the floor finds (a nested member against the same byte offset), so in CFL the rooted rule needs the spine first. |
+| [`SvfPegValue.lean`](SvfPegValue.lean) | `nullEx_peg`, `nullEx_pag` | PEG relates two loads of one location even when nothing was stored there; the PAG grammar does not. PEG's `V` means "may hold the same value", which differs from aliasing on values that are not addresses, such as null pointers. |
+| [`SvfField0Copy.lean`](SvfField0Copy.lean) | `vEx_zc_master_loses`, `vEx_zc_floor` | A builder that emits a copy edge for a GEP to field 0, as the spine does, loses an alias with master's grammar, which reads `gep_0 F vgep` as `gep_1`. The floor rules restore it, so such a builder must land after them. |
 
 ## What the model does not cover
 
