@@ -7,11 +7,13 @@ import SvfPeg
 A GEP whose constant field index is 0 does not move a pointer: in the reference of `SvfGrammar`,
 `gep q p 0` gives `q` exactly the locations of `p` (`f + 0 = f`). SVF's CFL builders label such a
 GEP `gep_0` (`buildBigraph` and `buildBiPEGgraph` label a normal GEP with its constant field index),
-and neither grammar treats `gep_0` as a step that keeps the location. `PAGGrammar.txt` matches a
-`gep_0` edge only against one `gepbar_0` (`gepbar_i V gep_i`) or against two or more
-(`gepbarpath V gep_0`), and `PEGGrammar.txt` does the same (`ArrayPath V gep_0`). So a pointer to a
-struct and a pointer to its first field, which hold the same address, do not alias for CFL
-(SVF-tools/SVF#1987: all four modes, on master `584e3bd3`).
+and neither grammar treats `gep_0` as a step that keeps the location. Relating a pointer and the result
+of its field-0 GEP needs a derivation that crosses one `gep_0` edge and no other edge. The rules that
+use `gep_0` all need something else: one `gepbar_0` (`gepbar_i V gep_i`), two or more
+(`gepbarpath V gep_0`, PEG's `ArrayPath V gep_0`), or, in the PAG grammar, a following variant GEP or
+`gep_1` (`gep_1 -> gep_0 F vgep | gep_0 F gep_1`), which gives a step to field 1. So in `ffEx`, a
+pointer to a struct and a pointer to its first field, which hold the same address, do not alias for
+CFL (SVF-tools/SVF#1987: all four modes, on master `584e3bd3`).
 
 Results:
 - `field0_gap`: in `ffEx` (`a = &s; r = &a->x`) the reference has `a` and `r` alias, and no
@@ -33,7 +35,9 @@ Results:
 - `pts_zc`: in the reference a field-0 GEP is a copy: `zc` turns every `gep q p 0` into
   `copy q p`, and `Pts` does not change. `field0_sound_loads`: with loads and stores, the repair
   and the floor rules derive every alias of the reference, given master's matched-label aliases in
-  the program whose field-0 GEPs are copies (the premise `hm` of `floor_sound_loads`, for `zc g`).
+  the program whose field-0 GEPs are copies (the premise `hm` of `floor_sound_loads`, for
+  `zc g`). The premise is not true of every program: `chainEx` refutes it
+  (`SvfField0Limits.hm_not_general`).
 
 What this is not:
 - The reference reads `&o` as field 0 of `o` (`Pts.addr`), so a struct and its first field are
@@ -41,8 +45,12 @@ What this is not:
   `-ff-eq-base` is set, so through memory it misses the same flows; that is not modelled here.
 - A GEP whose first index is a non-zero constant is labelled by its other indices on master
   (SVF-tools/SVF#1657); with SVF-tools/SVF#1988 it is a variant GEP. The repair reads a `gep_0`
-  label as a GEP that does not move, which is right only with #1988 for such GEPs.
-- Precision and cost are not modelled.
+  label as a GEP that does not move. That is wrong for such GEPs without #1988, and also with #1988
+  for a later array index, as in `&(*rows)[1].x`, whose index SVF drops by default
+  (`SvfField0Limits.slots`, `forced`).
+- Precision and cost are not modelled. `SvfField0Limits` has counterexamples to precision: pointers
+  that the repair relates although their points-to sets are disjoint.
+- SVF's parser, normalizer, label encoding and graph builder are read, not proved.
 -/
 
 namespace SvfField0

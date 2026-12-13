@@ -5,14 +5,20 @@ import SvfPeg
 
 Two changes lost a NOALIAS check of SVF's Test-Suite under PEG and nowhere else: the PEG rules of
 SVF-tools/SVF#1986 (`spec-vortex.c`) and the first-field repair for #1987 (`spec-parser.c`).
-In both, the two pointers are null at the check and the reference relates nothing, and in both
-the change made PEG see that two loads read one location.
+Both derivations use one step that this file isolates: PEG relates two loads of one location even
+when the program stores no address there.
 
-This file shows why that is enough. In SVF's PEG the node for `*p` is the object `p` points to,
-a load `q = *p` is a copy edge from it, and `V -> Fbar V F` with `V -> epsilon` relates any two
-copies of one node. So PEG relates two loads of one location whatever was stored there, nothing
-included: its `V` is "may hold the same value", while the reference's alias is "may point to a
-common object". The two differ exactly on values that are not addresses.
+In SVF's PEG the node for `*p` is the object `p` points to, a load `q = *p` is a copy edge from it,
+and `V -> Fbar V F` with `V -> epsilon` relates any two copies of one node. So PEG relates two loads
+of one location whatever was stored there, nothing included, while the reference's alias needs a
+common object.
+
+The step explains neither check alone (corrected 2026-12-13):
+- `spec-parser.c` compares a load of `sentence[0].string` with `c1`, both null whenever a defined
+  execution reaches the check. The derivation also needs the store `e->string = ...` and the two
+  callers of one allocation function.
+- `spec-vortex.c` compares a load of `PartLib01` with the address of a function, which is not null.
+  The derivation also needs the store of that address and two variant GEPs.
 
 - `nullEx`: `p = &o; q1 = *p; q2 = *p`, with no store.
 - `nullEx_no_alias`: the reference gives `q1` and `q2` no points-to facts, so they do not alias.
@@ -21,10 +27,11 @@ common object". The two differ exactly on values that are not addresses.
 - `nullEx_pag`: the PAG grammar, in every variant we model, does not: there a loaded value flows
   only from a store (`F -> store Memflow load`, `Memflow -> load store`).
 
-What this is not: a statement that PEG is wrong. It follows from what PEG's `V` means, and a
-client that asks about pointers it dereferences is not affected (a null pointer is not
-dereferenced in a defined execution). It explains why a change that only lets PEG see more of a
-location's loads can turn a NOALIAS check on null pointers into a failure.
+What this is not:
+- A statement about all differences between PEG and the reference. PEG can also relate two pointers
+  with disjoint, non-empty points-to sets (`SvfField0Limits.peg_relates_apart`), so a client that asks
+  about pointers it dereferences can be affected. An earlier version of this header said otherwise.
+- A model of null: `nullEx` has no store, and the model has no null constant.
 -/
 
 namespace SvfPegValue

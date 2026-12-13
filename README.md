@@ -16,8 +16,9 @@ graph of `buildBiPEGgraph`, whose builder handles a variant GEP with a bounded b
 shows where that walk loses aliases: beyond seven constraint edges, and at any depth for a pointer
 that passes through memory by two different pointers. Both predictions were confirmed in SVF.
 
-Six further files (below) treat a GEP to field 0, chains of GEPs whose labels differ but sum to
-the same field, byte offsets, a binary form of the flow rules, and what PEG's `V` means.
+Seven further files (below) treat a GEP to field 0, chains of GEPs whose labels differ but sum to
+the same field, byte offsets, a binary form of the flow rules, what PEG's `V` means, and the limits
+of the field-0 repair.
 
 ## Results
 
@@ -137,7 +138,7 @@ V   -> ... | Ab | Af;
 
 ## Field 0, chain sums, byte offsets and grammar shape
 
-Six further files build on the two above. They use no `sorry`; their main theorems depend on no
+Seven further files build on the two above. They use no `sorry`; their main theorems depend on no
 axioms or on `propext`, `Classical.choice` and `Quot.sound` only. "The floor rules" are the
 proposed rules below. Each file's header lists what it does not cover.
 
@@ -152,8 +153,11 @@ proposed rules below. Each file's header lists what it does not cover.
 | [`SvfRooted.lean`](SvfRooted.lean) | `floor_covers`, `rooted_covers`, `rooted_le_floor` | With byte GEPs (`q = p + C` bytes) and a field layout per object, two abstractions cover the reference: the floor (every byte GEP is variant) and a rooted rule (a byte GEP from a pointer to a known field becomes a constant GEP to the field it reaches). The rooted rule refines the floor. |
 | | `floor_cfl_sound`, `rooted_cfl_sound` | In a program without loads, with the spine and the floor rules, CFL derives every alias of the byte-offset reference under either abstraction. |
 | | `rooted_without_spine_loses` | Without the spine, the rooted rule loses an alias that the floor finds (a nested member against the same byte offset), so in CFL the rooted rule needs the spine first. |
-| [`SvfPegValue.lean`](SvfPegValue.lean) | `nullEx_peg`, `nullEx_pag` | PEG relates two loads of one location even when nothing was stored there; the PAG grammar does not. PEG's `V` means "may hold the same value", which differs from aliasing on values that are not addresses, such as null pointers. |
+| [`SvfPegValue.lean`](SvfPegValue.lean) | `nullEx_peg`, `nullEx_pag` | PEG relates two loads of one location even when nothing was stored there; the PAG grammar does not. This is one way in which PEG's `V` differs from the reference; `peg_relates_apart` below is another. |
 | [`SvfField0Copy.lean`](SvfField0Copy.lean) | `vEx_zc_master_loses`, `vEx_zc_floor` | A builder that emits a copy edge for a GEP to field 0, as the spine does, loses an alias with master's grammar, which reads `gep_0 F vgep` as `gep_1`. The floor rules restore it, so such a builder must land after them. |
+| [`SvfField0Limits.lean`](SvfField0Limits.lean) | `hm_not_general` | The premise `hm` of `field0_sound_loads` fails on `chainEx`, so that theorem stays conditional. |
+| | `slots_same_graph`, `slots_apart`, `slots_meet`, `forced` | Two programs that differ only in a byte step get the same constraint graph when the step is dropped. In one the pointers alias, in the other they do not. An analysis that reads only that graph and finds the alias also reports it in the other program, so reading `gep_0` as a copy costs NOALIAS answers that hold. Keeping the offset (`slots_rooted_apart`) separates the two. |
+| | `walk_zero_lost`, `peg_relates_apart` | With the walk of `connectVGep`, which adds `gep_0` edges of its own, the repair relates two pointers to different objects. Master's PEG grammar can also relate such pointers without the repair. |
 
 ## What the model does not cover
 
