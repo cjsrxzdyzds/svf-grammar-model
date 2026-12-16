@@ -4,19 +4,17 @@ import SvfRooted
 /-!
 # Limits of reading field 0 as a copy (2026-12-13)
 
-`SvfField0` proves that the repair `copy -> gep_0; copybar -> gepbar_0` closes the gap of
-SVF-tools/SVF#1987 and only adds derivations. This file states what that does not give, as theorems.
+`SvfField0` proves that the repair `copy -> gep_0; copybar -> gepbar_0` relates the pointers of
+`ffEx` and preserves derivations on a fixed graph. This file proves limits of that result.
 
 - `hm_not_general`: `field0_sound_loads` assumes `hm`, that the grammar relates every two
   pointers that reach one location without a variant GEP. `chainEx` refutes `hm`, so the theorem is
   conditional and nothing discharges its premise for all programs.
-- `slots`, `slots_same_graph`, `slots_apart`, `slots_meet`, `forced`: SVF gives a GEP that
-  moves by bytes or by an array index, and nothing else, field 0 (`dropRule`). In `slots 8`,
-  `second = (char *)&s + 8` and the values loaded from `&s` and from `second` are addresses of
-  different objects; in `slots 0` they are the same. Both programs have the same constraint graph, so
-  an analysis that reads only that graph and finds the alias of `slots 0` also reports one in
-  `slots 8`. Losing that NOALIAS is the price of the dropped offset, not of one grammar rule; keeping
-  the offset (`SvfRooted.rootedRule`, `slots_rooted_apart`) avoids it.
+- `slots`, `slots_same_graph`, `slots_apart`, `slots_meet`, `forced` concern the model's
+  `dropRule`, which maps every byte step to field zero. In `slots 8` the slots and the loaded pointers are
+  disjoint. In `slots 0` they alias. The two abstract programs are equal. Any analysis on
+  those inputs that reports the aliases of `slots 0` reports the same pairs in `slots 8`.
+  `slots_rooted_apart` identifies the GEP labels under a different abstraction.
 - `walk_zero_lost`: master's PEG builder gives a variant GEP `gep_0` edges from every
   address its walk reaches, through loads too. The repair reads those as copies as well, and relates
   two pointers with disjoint, non-empty points-to sets. SVF-tools/SVF#1986 removes the walk.
@@ -28,8 +26,8 @@ SVF-tools/SVF#1987 and only adds derivations. This file states what that does no
 repair.
 
 What this is not:
-- `forced` is about analyses of the constraint graph as SVF builds it by default. It does not say
-  that the loss is acceptable, and it does not cover a builder that keeps the offset.
+- `forced` concerns the specified abstract programs and queries. Applying this argument
+  to SVF requires separate evidence that the chosen observations coincide.
 - Two calls of one allocation function give the same situation, with one heap object per allocation
   site instead of a dropped offset. That case was checked on C programs in SVF, not modelled here.
 -/

@@ -4,16 +4,11 @@ import SvfPeg
 /-!
 # SVF's CFL alias analysis at field 0 (2026-12-11)
 
-A GEP whose constant field index is 0 does not move a pointer: in the reference of `SvfGrammar`,
-`gep q p 0` gives `q` exactly the locations of `p` (`f + 0 = f`). SVF's CFL builders label such a
-GEP `gep_0` (`buildBigraph` and `buildBiPEGgraph` label a normal GEP with its constant field index),
-and neither grammar treats `gep_0` as a step that keeps the location. Relating a pointer and the result
-of its field-0 GEP needs a derivation that crosses one `gep_0` edge and no other edge. The rules that
-use `gep_0` all need something else: one `gepbar_0` (`gepbar_i V gep_i`), two or more
-(`gepbarpath V gep_0`, PEG's `ArrayPath V gep_0`), or, in the PAG grammar, a following variant GEP or
-`gep_1` (`gep_1 -> gep_0 F vgep | gep_0 F gep_1`), which gives a step to field 1. So in `ffEx`, a
-pointer to a struct and a pointer to its first field, which hold the same address, do not alias for
-CFL (SVF-tools/SVF#1987: all four modes, on master `584e3bd3`).
+In the reference, adding field index zero preserves the field number. A normal GEP that SVF
+labels `gep_0` can nevertheless move by bytes or array elements. In the one-GEP example `ffEx`,
+the two pointers have the same address and the unmodified rules derive no `V` between them.
+The rooted grammars can still use that one GEP in `Fo -> Fo gep_i`. The missing conclusion
+concerns the query pair alone.
 
 Results:
 - `field0_gap`: in `ffEx` (`a = &s; r = &a->x`) the reference has `a` and `r` alias, and no
@@ -24,8 +19,8 @@ Results:
   No production derives `gep_0` or `gepbar_0` (`gep_derived_edge`, `gepbar_derived_edge`,
   `DP.edge_of`, `DV.edge_of`), so the productions apply exactly at the `gep_0` edges, and adding
   them is adding a copy edge beside each of those edges: the graphs `Zero` and `ZeroP`.
-  `zero_mono`, `peg_zero_mono`, `pegv_zero_mono`: the repair only adds derivations, so no alias
-  that SVF answers now is lost. `field0_fixed`, `peg_field0_fixed`: the alias of `ffEx` is derived.
+  On a fixed input graph, `zero_mono`, `peg_zero_mono` and `pegv_zero_mono` preserve all
+  old derivations. `field0_fixed` and `peg_field0_fixed` give both directions in `ffEx`.
 - `chain_alias`: without loads, with the repair, two pointers reached from one object through
   copies and constant GEPs whose non-zero labels form the same sequence are related by `V`.
   `field0_floor_sound`: without loads, with the repair and the floor rules, every alias of the
@@ -46,10 +41,10 @@ What this is not:
 - A GEP whose first index is a non-zero constant is labelled by its other indices on master
   (SVF-tools/SVF#1657); with SVF-tools/SVF#1988 it is a variant GEP. The repair reads a `gep_0`
   label as a GEP that does not move. That is wrong for such GEPs without #1988, and also with #1988
-  for a later array index, as in `&(*rows)[1].x`, whose index SVF drops by default
-  (`SvfField0Limits.slots`, `forced`).
-- Precision and cost are not modelled. `SvfField0Limits` has counterexamples to precision: pointers
-  that the repair relates although their points-to sets are disjoint.
+  for a later array index, as in `&(*rows)[1].x`, whose index SVF drops by default.
+  The analogous byte-offset model uses `SvfField0Limits.slots` and `forced`.
+- The model gives no general precision or cost bound. `SvfField0Limits` exhibits pointers
+  that the repair relates even though their points-to sets are disjoint.
 - SVF's parser, normalizer, label encoding and graph builder are read, not proved.
 -/
 

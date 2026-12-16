@@ -8,10 +8,11 @@ SVF-tools/SVF#1986 (`spec-vortex.c`) and the first-field repair for #1987 (`spec
 Both derivations use one step that this file isolates: PEG relates two loads of one location even
 when the program stores no address there.
 
-In SVF's PEG the node for `*p` is the object `p` points to, a load `q = *p` is a copy edge from it,
-and `V -> Fbar V F` with `V -> epsilon` relates any two copies of one node. So PEG relates two loads
-of one location whatever was stored there, nothing included, while the reference's alias needs a
-common object.
+For each load or retained store through `p`, the PEG builder uses the source of a direct incoming
+address edge if one exists. Otherwise it adds a fresh node for that edge and an address edge
+to `p`. A load copies from the chosen node. Two loads from one node are related by reflexivity
+and copy flow. Even distinct nodes can be related by `M -> addr V addrbar` and `V -> M`
+when the two load pointers are related. Neither derivation requires a stored address.
 
 The step explains neither check alone (corrected 2026-12-13):
 - `spec-parser.c` compares a load of `sentence[0].string` with `c1`, both null whenever a defined
