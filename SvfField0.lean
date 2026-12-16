@@ -223,8 +223,8 @@ theorem D_graph_mono {N : Type} {E E' : Sym → N → N → Prop} {ext : Ext}
   | V_Ab hx _ ih1 => exact .V_Ab hx ih1
   | V_Af hx _ ih1 => exact .V_Af hx ih1
 
-/-- **The repair only adds derivations**, for each of the three grammars: no alias that SVF's CFL
-    analysis answers now is lost. -/
+/-- **The repair only adds derivations**, for each of the three grammars: for a fixed input graph
+    E, every derivation over E survives in Zero E. -/
 theorem zero_mono {N : Type} {E : Sym → N → N → Prop} {ext : Ext} {X : Sym} {u v : N}
     (h : D E ext X u v) : D (Zero E) ext X u v :=
   D_graph_mono (fun _ _ _ he => .edge he) h

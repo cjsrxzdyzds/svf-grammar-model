@@ -60,8 +60,8 @@ theorem hm_not_general :
 
 /-! ## Two programs with one constraint graph -/
 
-/-- SVF's label for a GEP that moves by bytes or by an array index only: field 0, whatever the
-    distance. -/
+/-- SVF's label for a GEP that moves by bytes or by an array index only. This model maps every
+    byte step to field zero. -/
 def dropRule {P O : Type} : P → P → Nat → Stmt P O := fun q p _ => .gep q p 0
 
 /-- `struct S { int *x, *y; } s; int left, right;` with `0 = &s; 1 = (char *)&s + C; 2 = &left;
